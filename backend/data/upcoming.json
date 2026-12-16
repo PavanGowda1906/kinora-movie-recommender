@@ -1,0 +1,8 @@
+[
+  {"id": "doomsday", "title": "Avengers: Doomsday", "release": "2026-12-18T00:00:00+05:30", "headline": "Doomsday is coming", "tmdbId": 1003596, "palette": ["#0f3d2e", "#1d8a5c"]},
+  {"id": "dune3", "title": "Dune: Part Three", "release": "2026-12-18T00:00:00+05:30", "headline": "Dune: Part Three", "tmdbId": 1170608, "palette": ["#3b2208", "#c98a3a"]},
+  {"id": "shrek5", "title": "Shrek 5", "release": "2027-06-30T00:00:00+05:30", "headline": "The swamp returns", "tmdbId": 808, "palette": ["#203a12", "#7fb33a"]},
+  {"id": "batman2", "title": "The Batman Part II", "release": "2027-10-01T00:00:00+05:30", "headline": "Gotham awaits", "tmdbId": 414906, "palette": ["#2a0a0a", "#a01c1c"]},
+  {"id": "frozen3", "title": "Frozen III", "release": "2027-11-24T00:00:00+05:30", "headline": "Into the unknown, again", "tmdbId": 109445, "palette": ["#0c2440", "#5fb0e8"]},
+  {"id": "secretwars", "title": "Avengers: Secret Wars", "release": "2027-12-17T00:00:00+05:30", "headline": "The multiverse ends", "tmdbId": 299536, "palette": ["#1a0f33", "#7b4ee0"]}
+]

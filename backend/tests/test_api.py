@@ -1,0 +1,74 @@
+"""API tests run as fresh guest users against the trained artifacts."""
+import uuid
+
+
+def H():
+    return {"X-Guest-Id": str(uuid.uuid4())}
+
+
+def test_health(client):
+    r = client.get("/api/health").get_json()
+    assert r["ok"] and r["movies"] > 9000
+
+
+def test_public_endpoints(client):
+    for path in ["/api/home", "/api/genres", "/api/upcoming", "/api/metrics", "/api/onboarding",
+                 "/api/lists/top_rated?n=5", "/api/lists/popular?genre=Comedy", "/api/search?q=toy story"]:
+        assert client.get(path).status_code == 200, path
+    assert client.get("/api/lists/nope").status_code == 404
+    assert client.get("/api/movies/999999999").status_code == 404
+
+
+def test_movie_detail(client):
+    d = client.get("/api/movies/1").get_json()
+    assert d["title"] == "Toy Story" and d["similar"] and d["also_liked"]
+    assert sum(d["distribution"]) == d["votes"]
+
+
+def test_auth_required(client):
+    assert client.get("/api/me").status_code == 401
+    assert client.get("/api/me", headers={"X-Guest-Id": "not-a-uuid"}).status_code == 401
+
+
+def test_cold_start_then_personalised(client):
+    h = H()
+    cold = client.get("/api/recommendations", headers=h).get_json()
+    assert cold["mode"] == "cold_start" and len(cold["items"]) > 0
+    for mid in (1, 3114, 2355, 4886, 6377):  # Pixar films
+        assert client.put(f"/api/ratings/{mid}", json={"rating": 5}, headers=h).status_code == 200
+    rec = client.get("/api/recommendations?n=10", headers=h).get_json()
+    assert rec["mode"] == "hybrid" and rec["n_ratings"] == 5
+    ids = [m["id"] for m in rec["items"]]
+    assert not set(ids) & {1, 3114, 2355, 4886, 6377}            # never recommend what you rated
+    assert sum("Animation" in m["genres"] for m in rec["items"]) >= 4  # taste is reflected
+    assert all("reason" in m and 0.5 <= m["predicted"] <= 5 for m in rec["items"])
+    for model in ("content", "item_cf", "user_cf", "svd"):
+        assert client.get(f"/api/recommendations?model={model}", headers=h).status_code == 200
+    # alpha is a real knob
+    a0 = client.get("/api/recommendations?alpha=0&n=10", headers=h).get_json()["items"]
+    a1 = client.get("/api/recommendations?alpha=1&n=10", headers=h).get_json()["items"]
+    assert [m["id"] for m in a0] != [m["id"] for m in a1]
+
+
+def test_rating_validation_and_review(client):
+    h = H()
+    assert client.put("/api/ratings/1", json={"rating": 9}, headers=h).status_code == 400
+    assert client.put("/api/ratings/1", json={"rating": "x"}, headers=h).status_code == 400
+    assert client.put("/api/ratings/999999999", json={"rating": 3}, headers=h).status_code == 404
+    client.put("/api/ratings/1", json={"rating": 4, "review": "  Great fun  "}, headers=h)
+    d = client.get("/api/movies/1", headers=h).get_json()
+    assert d["my_rating"] == {"rating": 4.0, "review": "Great fun"}
+    assert any(r["review"] == "Great fun" for r in d["reviews"])
+    client.delete("/api/ratings/1", headers=h)
+    assert client.get("/api/me", headers=h).get_json()["stats"]["ratings"] == 0
+
+
+def test_watchlist_and_profile(client):
+    h = H()
+    client.put("/api/watchlist/260", headers=h)
+    client.put("/api/watchlist/260", headers=h)  # idempotent
+    assert [m["id"] for m in client.get("/api/watchlist", headers=h).get_json()["items"]] == [260]
+    me = client.patch("/api/me", json={"genres": ["Sci-Fi", "Bogus"], "onboarded": True}, headers=h).get_json()
+    assert me["user"]["genres"] == ["Sci-Fi"] and me["user"]["onboarded"]
+    client.delete("/api/watchlist/260", headers=h)
+    assert client.get("/api/watchlist", headers=h).get_json()["items"] == []

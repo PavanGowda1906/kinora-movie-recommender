@@ -1,0 +1,86 @@
+export type Reason = { type: "content" | "collaborative" | "taste" | "popular"; text: string; movieId?: number };
+
+export type Movie = {
+  id: number;
+  title: string;
+  year: number | null;
+  genres: string[];
+  rating: number;
+  score: number;
+  votes: number;
+  poster: string | null;
+  backdrop: string | null;
+  match?: number;
+  predicted?: number;
+  content_score?: number;
+  collab_score?: number;
+  reason?: Reason;
+  my_rating?: number;
+  review?: string | null;
+};
+
+export type Review = { rating: number; review: string; updated_at: number; name: string | null; photo: string | null; kind: string };
+
+export type MovieDetail = Movie & {
+  tags: string[];
+  overview: string | null;
+  runtime: number | null;
+  tagline: string | null;
+  imdbId: string | null;
+  tmdbId: number | null;
+  distribution: number[];
+  similar: Movie[];
+  also_liked: Movie[];
+  reviews: Review[];
+  my_rating?: { rating: number; review: string | null } | null;
+  in_watchlist?: boolean;
+};
+
+export type User = {
+  id: string;
+  kind: "guest" | "google";
+  name: string | null;
+  email: string | null;
+  photo: string | null;
+  genres: string[];
+  onboarded: boolean;
+};
+
+export type Me = {
+  user: User;
+  stats: { ratings: number; watchlist: number };
+  taste: { genres: { genre: string; weight: number }[]; average: number | null; count: number };
+};
+
+export type Recs = {
+  mode: string;
+  alpha: number;
+  collaborative: string;
+  n_ratings: number;
+  items: Movie[];
+};
+
+export type Upcoming = {
+  id: string;
+  title: string;
+  release: string;
+  headline: string;
+  tmdbId?: number;
+  palette: [string, string];
+};
+
+export type ModelMetrics = {
+  rmse: number;
+  mae: number;
+  k: number;
+  test_items: { precision: number; recall: number; f1: number };
+  catalog: { precision: number; recall: number; f1: number };
+};
+
+export type Metrics = {
+  dataset: { name: string; movies: number; users: number; ratings: number; sparsity: number; train: number; test: number };
+  tuning: { collaborative: string; alpha: number; alphas: number[]; curves: Record<string, number[]> };
+  results: Record<string, ModelMetrics>;
+  trained_at: string;
+  train_seconds: number;
+};

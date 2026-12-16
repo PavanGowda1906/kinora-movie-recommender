@@ -1,0 +1,115 @@
+# Kinora: AI-Powered Movie Recommendation System
+
+Kinora is a hybrid movie recommender with a fast, mobile-first web app. It combines **content-based filtering** (TF-IDF + cosine similarity) with **collaborative filtering** (user-based, item-based and SVD matrix factorisation) in a **weighted hybrid**, `score = α · content + (1 − α) · collaborative`. Each method is evaluated with RMSE, MAE, Precision@K, Recall@K and F1.
+
+```
+ MovieLens ──► preprocessing ──► TF-IDF features ─► Content kNN ─┐
+ (100k ratings,   (clean titles,     user–item     ─► Item CF     │  α tuned on
+  9.7k movies,     genres, tags,     residual       ─► User CF     ├─► validation ─► Hybrid ─► Top-N + "why"
+  610 users)       80/20 split)      matrix         ─► SVD (SGD) ──┘
+                                                                   │
+                                Flask API (SQLite: users, ratings, reviews, watchlist)
+                                                                   │
+                     Next.js + Tailwind + Framer Motion (mobile-first UI, Firebase Google sign-in)
+```
+
+## Quick start
+
+```bash
+./setup.sh        # Python env, MovieLens download, trains + evaluates models (~40s), npm install
+./dev.sh          # API on :5001, web app on http://localhost:3000
+./dev.sh prod     # optimised build; use this for demos, it is much faster
+```
+
+To open the app on your phone, connect it to the same Wi-Fi and open `http://<your-laptop-ip>:3000`.
+
+Requirements: Python 3.11–3.12 (`uv` recommended) and Node 20+.
+
+## Adding API keys
+
+The app works fully without keys. Posters are generated placeholder art, and sign-in falls back to a **guest profile** stored in the browser.
+
+**1. TMDB posters, backdrops and overviews.** Put **one** of these in `backend/.env`:
+```
+TMDB_API_KEY=<v3 API key>              # or
+TMDB_READ_TOKEN=<v4 read access token>
+```
+Restart the API. Posters then load as you browse. To prefetch the top 3000 titles in about a minute:
+```bash
+cd backend && .venv/bin/python -m scripts.fetch_tmdb        # add --all for the full catalogue
+```
+
+**2. Google sign-in (Firebase).**
+1. Firebase console → *Add project* → *Build → Authentication → Get started* → enable **Google**.
+2. *Project settings → General → Your apps → Add web app*, then copy the config into `frontend/.env.local`:
+   ```
+   NEXT_PUBLIC_FIREBASE_API_KEY=...
+   NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=<project>.firebaseapp.com
+   NEXT_PUBLIC_FIREBASE_PROJECT_ID=<project>
+   NEXT_PUBLIC_FIREBASE_APP_ID=...
+   ```
+3. Put the same project ID in `backend/.env` as `FIREBASE_PROJECT_ID=<project>`. The API uses it to verify ID tokens; no service-account file is needed.
+4. *Authentication → Settings → Authorized domains*: add your LAN IP or deploy domain if you open the app somewhere other than `localhost`.
+5. Restart `./dev.sh`. *Profile → Continue with Google* then works, and anything rated as a guest moves to the Google account.
+
+## The algorithms (`backend/recsys/`)
+
+| Component | Implementation |
+|---|---|
+| Preprocessing | `data.py`: de-duplication, title/year parsing ("Matrix, The" → "The Matrix"), genre lists, normalised tags, TMDB/IMDb links, per-user 80/20 split |
+| Baseline | `μ + b_u + b_i` with damped means; the fallback for every model |
+| **Content-based** | TF-IDF over three spaces (genres; tags + title words; decade), combined cosine similarity, k-nearest-neighbour rating prediction |
+| **Item-based CF** | Cosine similarity on baseline residuals with significance shrinkage (Sarwar et al. 2001), top-40 neighbours |
+| **User-based CF** | The 40 most similar MovieLens users are found at request time, so new app users work instantly |
+| **SVD** | Biased matrix factorisation trained with SGD, with the same algorithm and defaults as `surprise.SVD` (Koren et al. 2009). New users are *folded in* with a closed-form ridge solve, so no retraining is needed |
+| **Weighted hybrid** | `α·content + (1−α)·collab`. α and the collaborative partner are picked by grid search on a validation slice. The app then re-ranks the top-N by neighbourhood affinity (Deshpande & Karypis 2004) so lists reflect personal taste |
+| Cold start | No ratings yet: popularity (Bayesian average × log votes) boosted by the genres picked at onboarding |
+| Explanations | Each pick says *why*: "Because you liked X" (content) or "Fans of X loved this" (collaborative) |
+
+### Results (held-out test set, 20,164 ratings)
+
+| Model | RMSE | MAE | P@10 | R@10 | F1@10 |
+|---|---|---|---|---|---|
+| Baseline | 0.8851 | 0.6835 | 0.730 | 0.511 | 0.602 |
+| Content-based (TF-IDF) | 0.8672 | 0.6625 | 0.761 | 0.528 | 0.624 |
+| Item-based CF | 0.8539 | 0.6523 | 0.751 | 0.521 | 0.615 |
+| User-based CF | 0.8666 | 0.6647 | 0.752 | 0.522 | 0.616 |
+| SVD | 0.8614 | 0.6585 | 0.757 | 0.525 | 0.620 |
+| **Weighted hybrid (α = 0.45)** | **0.8461** | **0.6471** | 0.760 | 0.526 | 0.622 |
+
+P/R@10 follow the Surprise FAQ protocol: rank each user's held-out movies, where relevant means ≥ 3.5★. The harder whole-catalogue numbers, the α tuning curve and all charts are on the in-app **Model Lab** page (`/lab`) and in `backend/notebooks/analysis.ipynb`.
+
+Re-train any time with `cd backend && .venv/bin/python -m scripts.train`, which rewrites `artifacts/` and `metrics.json`.
+
+## The app (`frontend/`)
+
+- **Explore**: auto-advancing spotlight hero (drag to swipe), live release countdowns, "Talk of the Town", Top 10, genre moods, hidden gems.
+- **Movie page**: parallax backdrop, a 4-step verdict scale (Pass, Decent, Loved it, Masterpiece) with a fine-tune slider and a written take, an animated community verdict split, *More like this* (content) and *Fans also loved* (collaborative).
+- **For You**: hybrid picks with an **α slider**, a model switcher (Hybrid, Content, Item CF, User CF, SVD) and a per-pick reason and match score.
+- **Onboarding**: pick genres and rate 5 movies to warm up the cold start.
+- **Watchlist, Profile** (taste DNA, verdict split, Google sign-in), **Search** (instant), **Genres** (infinite scroll), **Model Lab**.
+
+Mobile is the primary target: bottom tab bar, safe-area insets, a bottom-sheet rating dialog, snap-scrolling rails, a top bar that hides on scroll, and `prefers-reduced-motion` support. On desktop the layout switches to top navigation with hover states.
+
+## API
+
+`GET /api/health · /api/home · /api/lists/{popular|top_rated|trending|hidden_gems}?genre=&offset= · /api/search?q= · /api/movies/:id · /api/genres · /api/upcoming · /api/metrics · /api/onboarding`
+
+Authenticated with `Authorization: Bearer <Firebase ID token>` or `X-Guest-Id: <uuid>`:
+`GET|PATCH /api/me · POST /api/auth/merge · GET /api/me/ratings · PUT|DELETE /api/ratings/:id · GET /api/watchlist · PUT|DELETE /api/watchlist/:id · GET /api/recommendations?alpha=&model=&genre=&n=`
+
+## Tests
+
+```bash
+cd backend && .venv/bin/python -m pytest -q      # models, metrics maths, every endpoint as fresh guests
+cd frontend && npx tsc --noEmit && npx eslint src && npx next build
+```
+
+## Prior work and open-source references
+
+- **Surprise** (Nicolas Hug): the SVD and kNN-baseline formulations and the Precision@K/Recall@K protocol follow its implementation and FAQ.
+- **Microsoft Recommenders**: evaluation conventions (per-user stratified splits, catalogue-level ranking metrics).
+- **MovieLens** by GroupLens Research (F. M. Harper & J. A. Konstan, *ACM TiiS* 2015). The dataset is downloaded by `setup.sh` and not redistributed here.
+- Papers: Sarwar et al. 2001 (item-based CF), Lops et al. 2011 (content-based), Koren et al. 2009 (matrix factorisation), Burke 2002 (hybrids), Deshpande & Karypis 2004 (item-based top-N).
+- Release countdowns in `backend/data/upcoming.json` are editable sample data.
+- Movie metadata and images come from TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.

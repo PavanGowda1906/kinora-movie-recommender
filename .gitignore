@@ -1,0 +1,25 @@
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ipynb_checkpoints/
+# data & generated artifacts (recreated by ./setup.sh)
+backend/data/ml-latest-small/
+backend/data/*.zip
+backend/data/app.db*
+backend/data/tmdb_cache.json
+backend/data/*.tmp
+backend/artifacts/
+# secrets
+.env
+.env.local
+*.pem
+serviceAccount*.json
+# node / next
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.DS_Store
