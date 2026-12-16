@@ -172,7 +172,7 @@ function Bars({ values, highlight, domain }: { values: { key: string; label: str
 function AlphaChart({ m }: { m: Metrics }) {
   const { alphas, curves, alpha, collaborative } = m.tuning;
   const [hi, setHi] = useState<number | null>(null);
-  const W = 520, H = 240, P = { l: 44, r: 68, t: 12, b: 32 };
+  const W = 520, H = 240, P = { l: 44, r: 24, t: 12, b: 32 };
   const all = Object.values(curves).flat();
   const ymin = Math.min(...all), ymax = Math.max(...all);
   const pad = (ymax - ymin) * 0.08;
@@ -211,7 +211,7 @@ function AlphaChart({ m }: { m: Metrics }) {
         {[0, 0.25, 0.5, 0.75, 1].map((a) => (
           <text key={a} x={x(a)} y={H - 10} textAnchor="middle" className="fill-fog-2 text-[10px]">{a}</text>
         ))}
-        <text x={W - P.r} y={H - 10} dx={18} className="fill-fog-2 text-[10px]">α</text>
+        <text x={P.l} y={H - 10} dx={-30} className="fill-fog-2 text-[10px]">α →</text>
         <line x1={x(alpha)} x2={x(alpha)} y1={P.t} y2={H - P.b} stroke="rgb(255 255 255 / 0.3)" strokeDasharray="3 4" />
         {Object.entries(curves).map(([c, vals]) => (
           <g key={c}>
@@ -226,7 +226,6 @@ function AlphaChart({ m }: { m: Metrics }) {
               viewport={{ once: true }}
               transition={{ duration: 1.4, ease: "easeInOut" }}
             />
-            <text x={x(1) + 6} y={y(vals[vals.length - 1]) + 4} className="fill-white/80 text-[10px]">{NAMES[c].split(" ")[0].replace("-based", "")}</text>
           </g>
         ))}
         <circle cx={x(alpha)} cy={y(curves[collaborative][chosenIdx])} r={5} fill={SERIES[collaborative]} stroke="#111114" strokeWidth={2} />
