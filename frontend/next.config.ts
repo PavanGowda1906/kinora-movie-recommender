@@ -12,6 +12,10 @@ const nextConfig: NextConfig = {
     },
   },
   poweredByHeader: false,
+  agentRules: false,
+  experimental: { agentUpgrade: false },
+  // let phones on the same Wi-Fi load the dev server (http://<laptop-ip>:3000)
+  allowedDevOrigins: ["192.168.*.*", "10.*.*.*", "172.*.*.*", "*.local"],
   async rewrites() {
     // The browser only ever talks to this origin; Next proxies /api to Flask.
     return [{ source: "/api/:path*", destination: `${BACKEND_URL}/api/:path*` }];

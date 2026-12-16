@@ -70,9 +70,19 @@ def create_app(engine: Engine | None = None) -> Flask:
             "popular": eng.popular(n=16),
             "top_rated": eng.top_rated(n=16),
             "hidden_gems": eng.hidden_gems(n=16),
-            "spotlight": [eng.popular(n=1, genre=gname)[0] for gname in
-                          ("Sci-Fi", "Crime", "Animation", "Romance", "Horror", "Action")],
+            "spotlight": spotlight(),
         }
+
+    def spotlight():
+        """One standout title per genre, no repeats (The Matrix leads both Sci-Fi and Action)."""
+        picked, seen = [], set()
+        for gname in ("Sci-Fi", "Crime", "Animation", "Romance", "Horror", "Action", "Fantasy"):
+            for m in eng.popular(n=4, genre=gname):
+                if m["id"] not in seen:
+                    seen.add(m["id"])
+                    picked.append(m)
+                    break
+        return picked
 
     @app.get("/api/search")
     def search():
@@ -101,7 +111,10 @@ def create_app(engine: Engine | None = None) -> Flask:
 
     @app.get("/api/upcoming")
     def upcoming():
+        from datetime import datetime, timedelta, timezone
         items = json.loads(UPCOMING_PATH.read_text()) if UPCOMING_PATH.exists() else []
+        cutoff = datetime.now(timezone.utc) - timedelta(days=14)  # keep "Out now" for two weeks, then drop
+        items = [x for x in items if datetime.fromisoformat(x["release"]) > cutoff]
         return {"items": items, "now": time.time()}
 
     @app.get("/api/metrics")

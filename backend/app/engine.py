@@ -10,13 +10,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from recsys.models import neighbourhood_affinity, ranked_hybrid
 from recsys.pipeline import ARTIFACT_DIR
 
 from . import tmdb
 
 MIN_RATINGS_FOR_RECS = 8   # keep obscure, barely-rated titles out of top-N lists
 POPULAR_PRIOR = 30         # Bayesian average prior weight
-AFFINITY_WEIGHT = 0.75     # top-N re-ranking: predicted rating + neighbourhood affinity
 
 
 def _norm(s: str) -> str:
@@ -194,7 +194,7 @@ class Engine:
                 final = self.m[model].predict(idx, vals)
             else:
                 pred = a * content + (1 - a) * collab
-                final = pred / 5 + AFFINITY_WEIGHT * self._affinity(idx, vals, a)
+                final = ranked_hybrid(pred, neighbourhood_affinity(self.m["content"], self.m["item_cf"], idx, vals, a))
             if genres:  # tiny tie-breaker for declared tastes
                 g = set(genres)
                 final = final + np.array([0.04 * len(g.intersection(gs)) for gs in self.genres_of])
@@ -229,20 +229,6 @@ class Engine:
             "n_ratings": int(len(idx)),
             "items": self._cards(top, extra),
         }
-
-    def _affinity(self, idx: np.ndarray, vals: np.ndarray, a: float) -> np.ndarray:
-        """Top-N item-based scoring (Deshpande & Karypis 2004), blended with the same alpha.
-
-        Predicted ratings alone favour universally acclaimed films for every user;
-        summing neighbour similarity to the movies the user liked brings their taste
-        to the front of the list. Ratings below ~3 push similar titles down.
-        """
-        like = np.zeros(self.cat.n_items)
-        like[idx] = np.clip(vals - 2.75, -1, None)
-        ac = self.m["content"].S @ like
-        af = self.m["item_cf"].S @ like
-        norm = lambda x: x / (np.abs(x).max() + 1e-9)  # noqa: E731
-        return a * norm(ac) + (1 - a) * norm(af)
 
     def _reason(self, i: int, liked: np.ndarray) -> dict:
         c = self.m["content"].explain(i, liked)

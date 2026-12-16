@@ -21,7 +21,7 @@ Kinora is a hybrid movie recommender with a fast, mobile-first web app. It combi
 ./dev.sh prod     # optimised build; use this for demos, it is much faster
 ```
 
-To open the app on your phone, connect it to the same Wi-Fi and open `http://<your-laptop-ip>:3000`.
+To open the app on your phone, connect it to the same Wi-Fi and open `http://<your-laptop-ip>:3000` (find the IP with `ipconfig getifaddr en0`). The macOS firewall is on, so the first run asks whether **node** may accept incoming connections: click **Allow**. Only port 3000 needs to be reachable, because the web app proxies the API.
 
 Requirements: Python 3.11–3.12 (`uv` recommended) and Node 20+.
 
@@ -61,7 +61,7 @@ cd backend && .venv/bin/python -m scripts.fetch_tmdb        # add --all for the 
 | **Content-based** | TF-IDF over three spaces (genres; tags + title words; decade), combined cosine similarity, k-nearest-neighbour rating prediction |
 | **Item-based CF** | Cosine similarity on baseline residuals with significance shrinkage (Sarwar et al. 2001), top-40 neighbours |
 | **User-based CF** | The 40 most similar MovieLens users are found at request time, so new app users work instantly |
-| **SVD** | Biased matrix factorisation trained with SGD, with the same algorithm and defaults as `surprise.SVD` (Koren et al. 2009). New users are *folded in* with a closed-form ridge solve, so no retraining is needed |
+| **SVD** | Biased matrix factorisation trained with SGD, the same algorithm as `surprise.SVD` (Koren et al. 2009) written in NumPy with no compiled dependency. Hyperparameters: 50 factors, 25 epochs, lr 0.007, reg 0.05. New users are *folded in* with a closed-form ridge solve, so no retraining is needed |
 | **Weighted hybrid** | `α·content + (1−α)·collab`. α and the collaborative partner are picked by grid search on a validation slice. The app then re-ranks the top-N by neighbourhood affinity (Deshpande & Karypis 2004) so lists reflect personal taste |
 | Cold start | No ratings yet: popularity (Bayesian average × log votes) boosted by the genres picked at onboarding |
 | Explanations | Each pick says *why*: "Because you liked X" (content) or "Fans of X loved this" (collaborative) |
@@ -77,7 +77,16 @@ cd backend && .venv/bin/python -m scripts.fetch_tmdb        # add --all for the 
 | SVD | 0.8614 | 0.6585 | 0.757 | 0.525 | 0.620 |
 | **Weighted hybrid (α = 0.45)** | **0.8461** | **0.6471** | 0.760 | 0.526 | 0.622 |
 
-P/R@10 follow the Surprise FAQ protocol: rank each user's held-out movies, where relevant means ≥ 3.5★. The harder whole-catalogue numbers, the α tuning curve and all charts are on the in-app **Model Lab** page (`/lab`) and in `backend/notebooks/analysis.ipynb`.
+Whole-catalogue top-10 ranking, where relevant means a held-out rating of ≥ 4★:
+
+| Model | Catalogue P@10 | Catalogue R@10 |
+|---|---|---|
+| SVD | 0.037 | 0.029 |
+| Weighted hybrid | 0.078 | 0.064 |
+| Item-based CF | 0.113 | 0.091 |
+| **Hybrid + neighbourhood-affinity re-rank (what the app serves)** | **0.160** | **0.122** |
+
+P/R@10 in the first table follow the Surprise FAQ protocol: rank each user's held-out movies, where relevant means ≥ 3.5★. The full tables, the α tuning curve and all charts are on the in-app **Model Lab** page (`/lab`) and in `backend/notebooks/analysis.ipynb`.
 
 Re-train any time with `cd backend && .venv/bin/python -m scripts.train`, which rewrites `artifacts/` and `metrics.json`.
 
@@ -107,8 +116,11 @@ cd frontend && npx tsc --noEmit && npx eslint src && npx next build
 
 ## Prior work and open-source references
 
-- **Surprise** (Nicolas Hug): the SVD and kNN-baseline formulations and the Precision@K/Recall@K protocol follow its implementation and FAQ.
-- **Microsoft Recommenders**: evaluation conventions (per-user stratified splits, catalogue-level ranking metrics).
+We looked at existing open-source MovieLens hybrids before building, and kept their common structure: TF-IDF content filtering, SVD-based collaborative filtering and a blend of the two.
+- [Surprise](https://surprise.readthedocs.io/en/stable/matrix_factorization.html): our SVD uses the same biased-MF SGD update as `surprise.SVD`, and Precision@K/Recall@K use its FAQ protocol. Surprise's defaults are 100 factors, 20 epochs, lr 0.005 and reg 0.02; ours were tuned for this dataset.
+- [niladrridas/Hybrid-Movie-Recommendation-System](https://github.com/niladrridas/Hybrid-Movie-Recommendation-System) (MIT): SVD + TF-IDF/cosine hybrid in a notebook. It's the same idea as ours, without an app or evaluation.
+- [jadzoghaib/Movie-RecSys](https://github.com/jadzoghaib/Movie-RecSys): a larger hybrid on the same MovieLens dataset with a learning-to-rank stage; it reports P@10 ≈ 0.17. That's a useful reference point for our served P@10 of 0.160, but the evaluation protocols differ.
+- No code was copied from these projects; everything here is written from scratch.
 - **MovieLens** by GroupLens Research (F. M. Harper & J. A. Konstan, *ACM TiiS* 2015). The dataset is downloaded by `setup.sh` and not redistributed here.
 - Papers: Sarwar et al. 2001 (item-based CF), Lops et al. 2011 (content-based), Koren et al. 2009 (matrix factorisation), Burke 2002 (hybrids), Deshpande & Karypis 2004 (item-based top-N).
 - Release countdowns in `backend/data/upcoming.json` are editable sample data.

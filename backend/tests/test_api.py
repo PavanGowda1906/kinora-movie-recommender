@@ -15,6 +15,8 @@ def test_public_endpoints(client):
     for path in ["/api/home", "/api/genres", "/api/upcoming", "/api/metrics", "/api/onboarding",
                  "/api/lists/top_rated?n=5", "/api/lists/popular?genre=Comedy", "/api/search?q=toy story"]:
         assert client.get(path).status_code == 200, path
+    spot = [m["id"] for m in client.get("/api/home").get_json()["spotlight"]]
+    assert len(spot) == len(set(spot)) == 7
     assert client.get("/api/lists/nope").status_code == 404
     assert client.get("/api/movies/999999999").status_code == 404
 

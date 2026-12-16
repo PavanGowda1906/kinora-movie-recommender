@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 from functools import wraps
@@ -16,31 +17,39 @@ from flask import g, jsonify, request
 from . import db
 
 _GUEST_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_firebase_ready = None
+log = logging.getLogger(__name__)
 
 
 def firebase_enabled() -> bool:
-    global _firebase_ready
-    if _firebase_ready is None:
-        pid = os.getenv("FIREBASE_PROJECT_ID")
-        if not pid:
-            _firebase_ready = False
-        else:
-            import firebase_admin
-            if not firebase_admin._apps:
-                firebase_admin.initialize_app(options={"projectId": pid})
-            _firebase_ready = True
-    return _firebase_ready
+    return bool(os.getenv("FIREBASE_PROJECT_ID"))
+
+
+_google_request = None
 
 
 def _verify(token: str) -> dict | None:
+    """Verify a Firebase ID token against Google's public certificates.
+
+    Only the project ID is needed (no service-account file): google-auth checks
+    the signature, expiry, issuer and audience.
+    """
     if not firebase_enabled():
         return None
-    from firebase_admin import auth as fb_auth
+    global _google_request
+    from google.auth.transport import requests as g_requests
+    from google.oauth2 import id_token
+
+    if _google_request is None:
+        _google_request = g_requests.Request()
     try:
-        return fb_auth.verify_id_token(token, clock_skew_seconds=10)
-    except Exception:  # invalid / expired / revoked token
-        return None
+        claims = id_token.verify_firebase_token(token, _google_request, audience=os.environ["FIREBASE_PROJECT_ID"],
+                                                clock_skew_in_seconds=10)
+        if claims and claims.get("sub"):
+            claims["uid"] = claims["sub"]
+            return claims
+    except Exception as e:  # invalid / expired token, wrong project, network
+        log.warning("Firebase token rejected: %s: %s", type(e).__name__, e)
+    return None
 
 
 def guest_id() -> str | None:

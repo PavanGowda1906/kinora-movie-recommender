@@ -70,10 +70,10 @@ export type Upcoming = {
 };
 
 export type ModelMetrics = {
-  rmse: number;
-  mae: number;
+  rmse: number | null;
+  mae: number | null;
   k: number;
-  test_items: { precision: number; recall: number; f1: number };
+  test_items: { precision: number; recall: number; f1: number } | null;
   catalog: { precision: number; recall: number; f1: number };
 };
 

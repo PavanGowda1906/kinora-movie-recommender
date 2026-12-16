@@ -13,6 +13,7 @@ const NAMES: Record<string, string> = {
   user_cf: "User-based CF",
   svd: "SVD (matrix factorisation)",
   hybrid: "Weighted hybrid",
+  hybrid_ranked: "Hybrid + affinity re-rank (served in app)",
 };
 // validated categorical slots (dark surface): blue, orange, aqua
 const SERIES: Record<string, string> = { item_cf: "#338ced", user_cf: "#e76624", svd: "#00a888" };
@@ -30,7 +31,8 @@ export default function LabPage() {
   const { data: m } = useSWR<Metrics>("/metrics");
   if (!m) return <div className="px-5 pt-24 md:px-10"><div className="skeleton h-96 rounded-3xl" /></div>;
   const names = Object.keys(m.results);
-  const best = names.reduce((a, b) => (m.results[a].rmse < m.results[b].rmse ? a : b));
+  const rated = names.filter((n) => m.results[n].rmse != null);
+  const best = rated.reduce((a, b) => (m.results[a].rmse! < m.results[b].rmse! ? a : b));
   const k = m.results[best].k;
 
   return (
@@ -61,7 +63,7 @@ export default function LabPage() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Rating-prediction error" sub="RMSE — lower is better">
-          <Bars values={names.map((n) => ({ key: n, label: NAMES[n], value: m.results[n].rmse }))} highlight={best} domain={[0.8, 0.9]} />
+          <Bars values={rated.map((n) => ({ key: n, label: NAMES[n], value: m.results[n].rmse! }))} highlight={best} domain={[0.8, 0.9]} />
         </Card>
         <Card title="Tuning the hybrid weight α" sub="Validation RMSE for each collaborative partner — lower is better">
           <AlphaChart m={m} />
@@ -86,16 +88,17 @@ export default function LabPage() {
             <tbody>
               {names.map((n) => {
                 const r = m.results[n];
+                const f = (v: number | null | undefined, d: number) => (v == null ? "—" : v.toFixed(d));
                 return (
-                  <tr key={n} className={`border-b border-line/60 tabular-nums ${n === "hybrid" ? "bg-white/[0.04] font-semibold" : ""}`}>
+                  <tr key={n} className={`border-b border-line/60 tabular-nums ${n.startsWith("hybrid") ? "bg-white/[0.04] font-semibold" : ""}`}>
                     <td className="py-2.5 pr-3">{NAMES[n]}</td>
-                    <td className="px-2 text-right">{r.rmse.toFixed(4)}</td>
-                    <td className="px-2 text-right">{r.mae.toFixed(4)}</td>
-                    <td className="px-2 text-right">{r.test_items.precision.toFixed(3)}</td>
-                    <td className="px-2 text-right">{r.test_items.recall.toFixed(3)}</td>
-                    <td className="px-2 text-right">{r.test_items.f1.toFixed(3)}</td>
-                    <td className="px-2 text-right">{r.catalog.precision.toFixed(3)}</td>
-                    <td className="pl-2 text-right">{r.catalog.recall.toFixed(3)}</td>
+                    <td className="px-2 text-right">{f(r.rmse, 4)}</td>
+                    <td className="px-2 text-right">{f(r.mae, 4)}</td>
+                    <td className="px-2 text-right">{f(r.test_items?.precision, 3)}</td>
+                    <td className="px-2 text-right">{f(r.test_items?.recall, 3)}</td>
+                    <td className="px-2 text-right">{f(r.test_items?.f1, 3)}</td>
+                    <td className="px-2 text-right">{f(r.catalog.precision, 3)}</td>
+                    <td className="pl-2 text-right">{f(r.catalog.recall, 3)}</td>
                   </tr>
                 );
               })}
@@ -103,7 +106,7 @@ export default function LabPage() {
           </table>
         </div>
         <p className="mt-3 text-xs text-fog">
-          Chosen configuration: α = {m.tuning.alpha} with {NAMES[m.tuning.collaborative]} as the collaborative component. The live app also re-ranks the hybrid list by neighbourhood affinity so it reflects your taste rather than only all-time classics.
+          Chosen configuration: α = {m.tuning.alpha} with {NAMES[m.tuning.collaborative]} as the collaborative component. The app serves the hybrid re-ranked by neighbourhood affinity (last row): it produces a ranking score rather than a rating, so only the catalogue metrics apply, and it roughly doubles catalogue precision.
         </p>
       </Card>
 

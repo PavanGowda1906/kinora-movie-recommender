@@ -3,9 +3,10 @@
 import { GoogleAuthProvider, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut, type User } from "firebase/auth";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { mutate } from "swr";
-import { api, resetGuest } from "./api";
+import { api, hasGuest, resetGuest } from "./api";
 import { firebaseAuth, firebaseConfigured } from "./firebase";
 import { toast } from "./toast";
+import type { Me } from "./types";
 
 type AuthState = {
   ready: boolean;
@@ -27,9 +28,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const auth = firebaseAuth();
     if (!auth) return;
-    return onAuthStateChanged(auth, (u) => {
+    return onAuthStateChanged(auth, async (u) => {
       setUser(u);
       setReady(true);
+      if (u && hasGuest()) {
+        // First request after sign-in (popup or redirect): verify with the API and carry guest activity over.
+        try {
+          const me = await api<Me>("/auth/merge", { method: "POST", withGuest: true });
+          if (me.user.kind === "google") {
+            resetGuest();
+            toast(`Signed in as ${me.user.name ?? "you"}. Your ratings came with you ✨`);
+          } else {
+            toast("Signed in with Google, but the server couldn't verify it. Check FIREBASE_PROJECT_ID in backend/.env.");
+          }
+        } catch {
+          toast("Signed in, but the server is unreachable.");
+        }
+      }
       refreshAll();
     });
   }, []);
@@ -51,14 +66,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (code !== "auth/popup-closed-by-user" && code !== "auth/cancelled-popup-request") toast("Sign-in failed. Try again.");
-      return;
     }
-    try {
-      await api("/auth/merge", { method: "POST" }); // carry guest ratings over
-      resetGuest();
-    } catch {}
-    toast("Signed in. Your ratings came with you ✨");
-    refreshAll();
   }, []);
 
   const signOutUser = useCallback(async () => {

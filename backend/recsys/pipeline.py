@@ -10,8 +10,8 @@ import numpy as np
 import pandas as pd
 
 from . import data as D
-from .evaluate import predict_all, rating_metrics, topk_metrics
-from .models import SVD, Baseline, Catalog, ContentKNN, Hybrid, ItemKNN, UserKNN
+from .evaluate import predict_all, rating_metrics, topk_metrics, user_vectors
+from .models import SVD, Baseline, Catalog, ContentKNN, ItemKNN, UserKNN, neighbourhood_affinity, ranked_hybrid
 
 ARTIFACT_DIR = Path(__file__).resolve().parent.parent / "artifacts"
 COLLAB_CHOICES = ("item_cf", "user_cf", "svd")
@@ -61,6 +61,13 @@ def evaluate(cat, movies, train, test, tuned, k: int = 10, log=print) -> dict:
     a = tuned["alpha"]
     preds["hybrid"] = {u: a * preds["content"][u] + (1 - a) * preds[tuned["collaborative"]][u]
                        for u in preds["content"]}
+    # the ranking the app actually serves: hybrid prediction re-ranked by neighbourhood affinity
+    tr = user_vectors(cat, train)
+    ranked = {}
+    for u in preds["hybrid"]:
+        idx, vals = tr.get(u, (np.array([], int), np.array([])))
+        aff = neighbourhood_affinity(models["content"], models["item_cf"], idx, vals, a)
+        ranked[u] = ranked_hybrid(preds["hybrid"][u], aff)
     counts = models["baseline"].item_counts
     results = {}
     for name, vecs in preds.items():
@@ -70,6 +77,9 @@ def evaluate(cat, movies, train, test, tuned, k: int = 10, log=print) -> dict:
         log(f"  {name:9s} RMSE {m['rmse']:.4f}  MAE {m['mae']:.4f}  "
             f"P@{k} {m['test_items']['precision']:.3f}  R@{k} {m['test_items']['recall']:.3f}  "
             f"catalog P@{k} {m['catalog']['precision']:.3f}")
+    m = topk_metrics(ranked, cat, train, test, k=k, min_item_count=counts)
+    results["hybrid_ranked"] = {"rmse": None, "mae": None, "k": k, "test_items": None, "catalog": m["catalog"]}
+    log(f"  hybrid+rerank (served)  catalog P@{k} {m['catalog']['precision']:.3f}  R@{k} {m['catalog']['recall']:.3f}")
     return results
 
 

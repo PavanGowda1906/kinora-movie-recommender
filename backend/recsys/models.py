@@ -254,8 +254,8 @@ class UserKNN:
 class SVD:
     """Biased matrix factorisation (Funk/Koren SVD) trained with SGD.
 
-    Same algorithm and defaults as ``surprise.SVD``; implemented here so the
-    project has no compiled dependency. Users unseen at training time are
+    Same algorithm as ``surprise.SVD`` (hyperparameters tuned for this data);
+    implemented in NumPy so the project has no compiled dependency. Users unseen at training time are
     folded in by solving a small ridge regression against the item factors.
     """
 
@@ -326,3 +326,25 @@ class Hybrid:
     def predict(self, idx, vals, user_idx=None, alpha: float | None = None) -> np.ndarray:
         a = self.alpha if alpha is None else alpha
         return a * self.content.predict(idx, vals) + (1 - a) * self.collaborative.predict(idx, vals, user_idx=user_idx)
+
+
+def neighbourhood_affinity(content: "ContentKNN", item_cf: "ItemKNN", idx: np.ndarray, vals: np.ndarray,
+                           alpha: float) -> np.ndarray:
+    """Top-N item-based scoring (Deshpande & Karypis 2004), blended with the hybrid's alpha.
+
+    Sums each movie's similarity to the movies the user liked (ratings below
+    ~3 count against). Used to re-rank hybrid predictions for top-N lists.
+    """
+    like = np.zeros(content.S.shape[0])
+    like[idx] = np.clip(vals - 2.75, -1, None)
+    ac, af = content.S @ like, item_cf.S @ like
+    norm = lambda x: x / (np.abs(x).max() + 1e-9)  # noqa: E731
+    return alpha * norm(ac) + (1 - alpha) * norm(af)
+
+
+AFFINITY_WEIGHT = 0.75
+
+
+def ranked_hybrid(pred: np.ndarray, affinity: np.ndarray) -> np.ndarray:
+    """Ranking score served by the app: predicted rating (scaled 0-1) + affinity."""
+    return pred / 5 + AFFINITY_WEIGHT * affinity
