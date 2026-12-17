@@ -107,6 +107,16 @@ def create_app(engine: Engine | None = None) -> Flask:
                                                 (user["id"], movie_id)).fetchone() is not None
         return d
 
+    @app.get("/api/movies/<int:movie_id>/extras")
+    def movie_extras(movie_id):
+        tid = eng.tmdb_id(movie_id)
+        if tid is None and movie_id not in eng.cat.index:
+            return jsonify(error="Movie not found"), 404
+        data = tmdb.extras(tid) if tid is not None else None
+        resp = jsonify(data or {"cast": [], "crew": [], "trailer": None, "providers": None})
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
     @app.get("/api/upcoming")
     def upcoming():
         from datetime import datetime, timedelta, timezone

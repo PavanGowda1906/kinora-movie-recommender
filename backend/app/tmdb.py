@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -121,3 +122,91 @@ def ensure(ids, block: bool = False) -> None:
         with _lock:
             if _dirty:
                 save()
+
+
+# --- Film-page extras: cast, crew, trailer, where to watch -------------------
+# Kept in their own cache so the prefetched poster cache stays untouched. Fetched
+# on demand when a film page is opened and refreshed after a week (streaming
+# availability changes).
+
+EXTRAS_PATH = CACHE_PATH.with_name("tmdb_extras.json")
+EXTRAS_TTL = 7 * 24 * 3600
+REGION = os.getenv("WATCH_REGION", "IN")
+_extras: dict[str, dict] = {}
+_extras_lock = threading.Lock()
+
+if EXTRAS_PATH.exists():
+    try:
+        _extras = json.loads(EXTRAS_PATH.read_text())
+    except json.JSONDecodeError:
+        _extras = {}
+
+_CREW_JOBS = ("Director", "Screenplay", "Writer", "Story", "Original Music Composer", "Director of Photography", "Producer")
+
+
+def _img(path: str | None, size: str) -> str | None:
+    return f"{IMG}/{size}{path}" if path else None
+
+
+def _shape_extras(j: dict) -> dict:
+    credits = j.get("credits") or {}
+    cast = [{"name": c["name"], "character": c.get("character") or None, "photo": _img(c.get("profile_path"), "w185")}
+            for c in sorted(credits.get("cast", []), key=lambda c: c.get("order", 99))[:16]]
+    crew, seen = [], set()
+    for job in _CREW_JOBS:
+        for c in [c for c in credits.get("crew", []) if c.get("job") == job][:2]:
+            if c["name"] not in seen and len(crew) < 6:
+                seen.add(c["name"])
+                crew.append({"name": c["name"], "job": "Music" if job == "Original Music Composer" else
+                             "Cinematography" if job == "Director of Photography" else job})
+    vids = [v for v in (j.get("videos") or {}).get("results", []) if v.get("site") == "YouTube" and v.get("key")]
+    rank = {"Trailer": 0, "Teaser": 1, "Clip": 2, "Featurette": 3}
+    lang = j.get("original_language")
+    vids.sort(key=lambda v: (rank.get(v.get("type"), 9), v.get("iso_639_1") != lang, not v.get("official"),
+                             v.get("published_at") or ""))
+    trailer = {"key": vids[0]["key"], "name": vids[0].get("name"), "type": vids[0].get("type")} if vids else None
+    region = ((j.get("watch/providers") or {}).get("results") or {}).get(REGION) or {}
+
+    def provs(kind):
+        return [{"name": p["provider_name"], "logo": _img(p.get("logo_path"), "w92")}
+                for p in sorted(region.get(kind, []), key=lambda p: p.get("display_priority", 99))][:8]
+
+    stream = provs("flatrate") + provs("free") + provs("ads")
+    names = {p["name"] for p in stream}
+    stream = [p for p in stream if not (p["name"].endswith(" with Ads") and p["name"][:-9] in names)]
+    providers = {"link": region.get("link"), "stream": stream,
+                 "rent": provs("rent"), "buy": provs("buy"), "region": REGION}
+    return {"cast": cast, "crew": crew, "trailer": trailer, "providers": providers}
+
+
+def extras(tmdb_id) -> dict | None:
+    """Cast, key crew, best YouTube trailer and regional streaming providers, or None if unavailable."""
+    k = _key(tmdb_id)
+    if not k:
+        return None
+    now = time.time()
+    hit = _extras.get(k)
+    if hit and now - hit.get("at", 0) < EXTRAS_TTL:
+        return hit["data"]
+    if not enabled():
+        return hit["data"] if hit else None
+    params = {"append_to_response": "credits,videos,watch/providers",
+              "include_video_language": "en,hi,kn,te,ta,ml,ja,ko,fr,es,null"}
+    headers = {}
+    if os.getenv("TMDB_READ_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['TMDB_READ_TOKEN']}"
+    else:
+        params["api_key"] = os.environ["TMDB_API_KEY"]
+    try:
+        r = requests.get(f"{API}/movie/{k}", params=params, headers=headers, timeout=6)
+    except requests.RequestException:
+        return hit["data"] if hit else None
+    if not r.ok:
+        return hit["data"] if hit else None
+    data = _shape_extras(r.json())
+    with _extras_lock:
+        _extras[k] = {"at": now, "data": data}
+        tmp = EXTRAS_PATH.with_suffix(".extras.tmp")
+        tmp.write_text(json.dumps(_extras))
+        tmp.replace(EXTRAS_PATH)
+    return data

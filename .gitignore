@@ -24,3 +24,4 @@ out/
 next-env.d.ts
 .DS_Store
 frontend/AGENTS.md
+backend/data/tmdb_extras.json

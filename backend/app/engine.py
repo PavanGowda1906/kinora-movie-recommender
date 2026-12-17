@@ -160,6 +160,13 @@ class Engine:
             d.update(extra)
         return d
 
+    def tmdb_id(self, movie_id: int) -> int | None:
+        i = self.cat.index.get(movie_id)
+        if i is None:
+            return None
+        t = self.movies.iloc[i]["tmdbId"]
+        return None if pd.isna(t) else int(t)
+
     def detail(self, movie_id: int) -> dict | None:
         i = self.cat.index.get(movie_id)
         if i is None:

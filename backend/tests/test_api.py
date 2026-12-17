@@ -106,3 +106,28 @@ def test_new_films_reach_recommendations(client):
     assert only and all(m["lang"] == "te" for m in only)
     new = client.get("/api/recommendations?n=10&new=1", headers=h).get_json()["items"]
     assert new and all(m["year"] >= 2023 for m in new)
+
+
+def test_movie_extras_shape(client, monkeypatch):
+    from app import tmdb
+    sample = {
+        "original_language": "kn",
+        "credits": {"cast": [{"name": "A", "character": "Hero", "profile_path": "/a.jpg", "order": 0}],
+                    "crew": [{"name": "D", "job": "Director"}, {"name": "M", "job": "Original Music Composer"}]},
+        "videos": {"results": [{"site": "YouTube", "key": "en1", "type": "Trailer", "iso_639_1": "en", "official": True},
+                               {"site": "YouTube", "key": "kn1", "type": "Trailer", "iso_639_1": "kn", "official": True},
+                               {"site": "Vimeo", "key": "x", "type": "Trailer"}]},
+        "watch/providers": {"results": {"IN": {"link": "L", "flatrate": [
+            {"provider_name": "P", "logo_path": "/p.png", "display_priority": 1},
+            {"provider_name": "P with Ads", "logo_path": "/q.png", "display_priority": 2}]}}},
+    }
+    x = tmdb._shape_extras(sample)
+    assert x["trailer"]["key"] == "kn1"  # original-language trailer first
+    assert x["crew"] == [{"name": "D", "job": "Director"}, {"name": "M", "job": "Music"}]
+    assert [p["name"] for p in x["providers"]["stream"]] == ["P"]
+    assert x["cast"][0]["photo"].endswith("/w185/a.jpg")
+
+    monkeypatch.setattr(tmdb, "extras", lambda tid: None)  # offline: empty but well-formed
+    r = client.get("/api/movies/1/extras")
+    assert r.status_code == 200 and r.get_json()["cast"] == []
+    assert client.get("/api/movies/999999999/extras").status_code == 404

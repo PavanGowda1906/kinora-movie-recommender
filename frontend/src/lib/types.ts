@@ -95,3 +95,12 @@ export type Metrics = {
   trained_at: string;
   train_seconds: number;
 };
+
+export type Provider = { name: string; logo: string | null };
+
+export type MovieExtras = {
+  cast: { name: string; character: string | null; photo: string | null }[];
+  crew: { name: string; job: string }[];
+  trailer: { key: string; name: string | null; type: string | null } | null;
+  providers: { link: string | null; stream: Provider[]; rent: Provider[]; buy: Provider[]; region: string } | null;
+};
