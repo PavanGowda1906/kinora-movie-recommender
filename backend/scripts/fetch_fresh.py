@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT))
 load_dotenv(ROOT / ".env")
 
 from app import tmdb  # noqa: E402
-from recsys.data import FRESH_PATH, ML_END  # noqa: E402
+from recsys.data import FRESH_PATH, LIVE_FRESH_PATH, ML_END, load_fresh  # noqa: E402
 
 INDIAN = ("hi", "kn", "te", "ta", "ml")
 S = requests.Session()
@@ -126,6 +126,18 @@ def main(out_path: Path = FRESH_PATH):
         row = {k: m.get(k) for k in keep}
         row["genres"] = [genre_names.get(g) for g in m.get("genre_ids", []) if g in genre_names]
         out.append(row)
+    # Additive: films from earlier snapshots stay in the catalogue (users may have rated or saved
+    # them); only their list placement changes. Fresh rows replace stale copies of the same film.
+    have = {row["id"] for row in out}
+    kept = []
+    for snap in (LIVE_FRESH_PATH, FRESH_PATH):   # newest copy of each film wins
+        for row in (load_fresh(snap) or {}).get("movies", []):
+            if row.get("id") not in have:
+                have.add(row["id"])
+                kept.append(row)
+    out += kept
+    if kept:
+        print(f"Kept {len(kept)} films from the previous snapshot")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     tmp = out_path.with_suffix(".tmp")
