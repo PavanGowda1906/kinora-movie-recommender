@@ -57,7 +57,7 @@ export function Hero({ items }: { items?: Movie[] }) {
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink via-ink/40 to-black/40" />
       <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-ink/80 via-transparent to-transparent" />
 
-      <motion.div style={{ opacity: fade }} className="absolute inset-x-0 bottom-0 px-5 pb-10 md:px-10 md:pb-16">
+      <motion.div style={{ opacity: fade }} className="pointer-events-none absolute inset-x-0 bottom-0 px-5 pb-10 md:px-10 md:pb-16">
         <AnimatePresence mode="wait">
           <motion.div
             key={m.id}
@@ -95,9 +95,10 @@ export function Hero({ items }: { items?: Movie[] }) {
           </motion.div>
         </AnimatePresence>
 
-        <div className="mt-8 flex gap-1.5">
+        <div className="mt-6 flex gap-1.5">
           {items.map((x, k) => (
-            <button key={x.id} aria-label={`Show ${x.title}`} onClick={() => setI(k)} className="pointer-events-auto relative h-1 flex-1 max-w-14 overflow-hidden rounded-full bg-white/20">
+            <button key={x.id} aria-label={`Show ${x.title}`} onClick={() => setI(k)} className="pointer-events-auto flex h-5 max-w-14 flex-1 items-center">
+              <span className="relative block h-1 w-full overflow-hidden rounded-full bg-white/20">
               {k === i && (
                 <motion.span
                   key={`${i}-${paused}`}
@@ -108,6 +109,7 @@ export function Hero({ items }: { items?: Movie[] }) {
                 />
               )}
               {k < i && <span className="absolute inset-0 bg-white/70" />}
+              </span>
             </button>
           ))}
         </div>

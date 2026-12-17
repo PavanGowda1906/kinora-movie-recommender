@@ -88,6 +88,7 @@ export function PosterImage({
       {showImg && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
+          draggable={false}
           src={src}
           alt={title}
           loading={priority ? "eager" : "lazy"}

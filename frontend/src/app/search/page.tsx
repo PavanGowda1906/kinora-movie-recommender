@@ -37,7 +37,7 @@ function SearchInner() {
             ref={ref}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search 9,700+ movies"
+            placeholder="Search 11,000+ movies"
             className="h-full flex-1 bg-transparent text-base outline-none placeholder:text-fog-2"
             enterKeyHint="search"
           />
