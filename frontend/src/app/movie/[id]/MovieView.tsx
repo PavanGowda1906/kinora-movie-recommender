@@ -84,8 +84,11 @@ export function MovieView({ id }: { id: number }) {
           >
             <PosterImage src={m.poster} title={m.title} year={m.year} genres={m.genres} priority />
           </motion.div>
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1, duration: 0.7, ease: [0.16, 1, 0.3, 1] }} className="flex min-w-0 flex-col justify-end pb-1">
-            <h1 className="font-display text-[1.55rem] font-black uppercase leading-[0.98] tracking-tight md:text-6xl" style={{ textWrap: "balance" }}>
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1, duration: 0.7, ease: [0.16, 1, 0.3, 1] }} className="flex min-w-0 flex-1 flex-col justify-end pb-1 [container-type:inline-size]">
+            <h1
+              className="font-display text-[min(1.55rem,calc(100cqw/(var(--longest)*0.9)))] font-black uppercase leading-[0.98] tracking-tight md:text-6xl"
+              style={{ textWrap: "balance", ["--longest" as string]: Math.max(8, ...m.title.split(/\s+/).map((w) => w.length)) }}
+            >
               {m.title}
             </h1>
             {m.tagline && <p className="mt-2 hidden text-white/70 italic md:block">{m.tagline}</p>}
