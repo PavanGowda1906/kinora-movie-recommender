@@ -10,27 +10,31 @@ import { api } from "@/lib/api";
 import { useMe } from "@/lib/hooks";
 import { VERDICTS } from "@/lib/rating";
 import { toast } from "@/lib/toast";
-import type { Movie } from "@/lib/types";
+import type { Language, Movie } from "@/lib/types";
 
 const GOAL = 5;
 
 export default function Onboarding() {
-  const { data } = useSWR<{ items: Movie[]; genres: string[] }>("/onboarding");
+  const { data } = useSWR<{ items: Movie[]; genres: string[]; languages: Language[] }>("/onboarding");
   const { data: me } = useMe();
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [picked, setGenres] = useState<string[] | null>(null);
   const genres = picked ?? me?.user.genres ?? [];
+  const [pickedLangs, setLangs] = useState<string[] | null>(null);
+  const langs = pickedLangs ?? me?.user.languages ?? [];
   const [ratings, setRatings] = useState<Record<number, number>>({});
   const [open, setOpen] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
 
   const count = Object.keys(ratings).length;
+  // films in your languages first, then by genre overlap
+  const affinity = (m: Movie) => (m.lang && langs.includes(m.lang) ? 3 : 0) + m.genres.filter((g) => genres.includes(g)).length;
 
   const finish = async () => {
     setSaving(true);
     try {
-      await api("/me", { method: "PATCH", json: { genres, onboarded: true } });
+      await api("/me", { method: "PATCH", json: { genres, languages: langs, onboarded: true } });
       await Promise.all(Object.entries(ratings).map(([id, r]) => api(`/ratings/${id}`, { method: "PUT", json: { rating: r } })));
       await mutate(() => true);
       toast("Taste profile ready ✨");
@@ -56,8 +60,28 @@ export default function Onboarding() {
           {step === 0 ? (
             <motion.div key="g" initial={{ opacity: 0, x: 30 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -30 }} transition={{ duration: 0.4, ease: [0.16, 1, 0.3, 1] }}>
               <h1 className="mt-8 font-display text-3xl font-black uppercase leading-none md:text-5xl">What do you love?</h1>
-              <p className="mt-3 text-sm text-fog">Pick a few genres. This helps the cold-start model before you&apos;ve rated anything.</p>
-              <div className="mt-8 flex flex-wrap gap-2.5">
+              <p className="mt-3 text-sm text-fog">Pick your languages and a few genres. This helps the cold-start model before you&apos;ve rated anything.</p>
+              <h2 className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-fog">Languages you watch</h2>
+              <div className="mt-3 flex flex-wrap gap-2.5">
+                {(data?.languages ?? []).map((l, i) => {
+                  const on = langs.includes(l.code);
+                  return (
+                    <motion.button
+                      key={l.code}
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      transition={{ delay: i * 0.03 }}
+                      whileTap={{ scale: 0.9 }}
+                      onClick={() => setLangs(on ? langs.filter((y) => y !== l.code) : [...langs, l.code])}
+                      className={`flex items-center gap-1.5 rounded-full border px-4 py-2.5 text-sm font-semibold transition ${on ? "border-transparent bg-gradient-to-r from-brand to-brand-2 text-white" : "border-line-2 bg-white/[0.04] text-white/85"}`}
+                    >
+                      {on && <Check className="h-4 w-4" />} {l.name}
+                    </motion.button>
+                  );
+                })}
+              </div>
+              <h2 className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-fog">Genres</h2>
+              <div className="mt-3 flex flex-wrap gap-2.5">
                 {(data?.genres ?? []).filter((g) => g !== "IMAX").map((g, i) => {
                   const on = genres.includes(g);
                   return (
@@ -75,7 +99,7 @@ export default function Onboarding() {
                   );
                 })}
               </div>
-              <button onClick={() => setStep(1)} disabled={!genres.length} className="mt-10 h-12 w-full rounded-full bg-white text-sm font-bold text-black transition disabled:opacity-30 md:w-64">
+              <button onClick={() => setStep(1)} disabled={!genres.length && !langs.length} className="mt-10 h-12 w-full rounded-full bg-white text-sm font-bold text-black transition disabled:opacity-30 md:w-64">
                 Continue
               </button>
             </motion.div>
@@ -87,7 +111,7 @@ export default function Onboarding() {
               </p>
               <div className="mt-6 grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-6">
                 {[...(data?.items ?? [])]
-                  .sort((x, y) => y.genres.filter((g) => genres.includes(g)).length - x.genres.filter((g) => genres.includes(g)).length)
+                  .sort((x, y) => affinity(y) - affinity(x))
                   .map((m, i) => {
                   const r = ratings[m.id];
                   const v = VERDICTS.find((x) => x.value === r);

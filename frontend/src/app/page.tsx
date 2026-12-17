@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Flame, Gem, Megaphone, Sparkles, Timer, Trophy, Wand2 } from "lucide-react";
+import { Clapperboard, Flame, Gem, Languages, Megaphone, Sparkles, Timer, Trophy, Wand2 } from "lucide-react";
 import Link from "next/link";
 import useSWR from "swr";
 import { CountdownCard, useNow } from "@/components/Countdown";
@@ -11,7 +11,24 @@ import { MovieRail, Rail, SectionHeader } from "@/components/Section";
 import { useMe } from "@/lib/hooks";
 import type { Movie, Recs, Upcoming } from "@/lib/types";
 
-type Home = { trending: Movie[]; popular: Movie[]; top_rated: Movie[]; hidden_gems: Movie[]; spotlight: Movie[] };
+type LangRail = { code: string; name: string; items: Movie[] };
+type Home = {
+  spotlight: Movie[];
+  trending: Movie[];
+  new_releases: Movie[];
+  languages: LangRail[];
+  popular: Movie[];
+  top_rated: Movie[];
+  hidden_gems: Movie[];
+};
+
+const LANG_TAGLINE: Record<string, string> = {
+  hi: "Bollywood blockbusters and gems",
+  kn: "Sandalwood's biggest stories",
+  te: "Tollywood mass and magic",
+  ta: "Kollywood hits and cult classics",
+  ml: "Mollywood's finest storytelling",
+};
 
 const GENRES = ["Action", "Sci-Fi", "Comedy", "Drama", "Thriller", "Animation", "Romance", "Horror", "Crime", "Fantasy", "Mystery", "Documentary"];
 
@@ -24,6 +41,10 @@ export default function ExplorePage() {
   const now = useNow();
 
   if (error) return <Offline />;
+
+  // the user's own languages first, then the rest
+  const mine = me?.user.languages ?? [];
+  const langs = [...(data?.languages ?? [])].sort((a, b) => Number(mine.includes(b.code)) - Number(mine.includes(a.code)));
 
   return (
     <div className="space-y-12 md:space-y-16">
@@ -61,6 +82,25 @@ export default function ExplorePage() {
       </section>
 
       <section>
+        <SectionHeader icon={Clapperboard} title="Fresh In Cinemas" subtitle="Released in the last few months" href="/browse/new_releases" />
+        <MovieRail items={data?.new_releases} loading={!data} />
+      </section>
+
+      {(data ? langs : [null, null]).map((l, i) =>
+        l ? (
+          <section key={l.code}>
+            <SectionHeader icon={Languages} title={`${l.name} Cinema`} subtitle={LANG_TAGLINE[l.code]} href={`/browse/lang_${l.code}`} />
+            <MovieRail items={l.items} />
+          </section>
+        ) : (
+          <section key={i}>
+            <div className="mx-5 mb-4 h-6 w-48 rounded skeleton md:mx-10" />
+            <MovieRail loading />
+          </section>
+        ),
+      )}
+
+      <section>
         <SectionHeader icon={Wand2} title="Browse by mood" />
         <div className="rail">
           {GENRES.map((g, i) => (
@@ -77,12 +117,12 @@ export default function ExplorePage() {
       </section>
 
       <section>
-        <SectionHeader icon={Trophy} title="Top 10 All Time" subtitle="Highest rated by the community" href="/browse/top_rated" />
+        <SectionHeader icon={Trophy} title="Top 10 All Time" subtitle="Highest rated by the MovieLens community" href="/browse/top_rated" />
         <MovieRail items={data?.top_rated.slice(0, 10)} ranked loading={!data} />
       </section>
 
       <section>
-        <SectionHeader icon={Flame} title="Crowd Favourites" href="/browse/popular" />
+        <SectionHeader icon={Flame} title="Crowd Favourites" subtitle="All-time most loved" href="/browse/popular" />
         <MovieRail items={data?.popular} loading={!data} />
       </section>
 
@@ -105,7 +145,7 @@ function OnboardingNudge() {
             <Sparkles className="h-4 w-4" /> 60-second setup
           </div>
           <div className="mt-2 text-2xl font-bold leading-tight md:text-3xl">Teach the AI your taste</div>
-          <p className="mt-2 max-w-md text-sm text-white/70">Pick a few genres and rate 5 movies. The hybrid engine does the rest.</p>
+          <p className="mt-2 max-w-md text-sm text-white/70">Pick your languages and genres, then rate 5 movies. The hybrid engine does the rest.</p>
           <div className="mt-5 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold text-black transition group-hover:gap-3">Let&apos;s go →</div>
         </div>
       </Link>

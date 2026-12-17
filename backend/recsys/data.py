@@ -1,6 +1,7 @@
 """Data loading, cleaning and train/test splitting for the MovieLens dataset."""
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +10,13 @@ import numpy as np
 import pandas as pd
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "ml-latest-small"
+FRESH_PATH = Path(__file__).resolve().parent.parent / "catalog" / "fresh.json"
+ML_END = "2018-09-01"          # last MovieLens rating; TMDB fills in everything after
+FRESH_OFFSET = 10_000_000      # catalogue id = FRESH_OFFSET + TMDB id, never collides with MovieLens ids
+LANGUAGES = {"en": "English", "hi": "Hindi", "kn": "Kannada", "te": "Telugu", "ta": "Tamil", "ml": "Malayalam",
+             "ko": "Korean", "ja": "Japanese", "es": "Spanish", "fr": "French", "zh": "Chinese"}
+TMDB_GENRES = {"Science Fiction": "Sci-Fi", "Family": "Children", "Music": "Musical", "History": "Drama",
+               "TV Movie": None}
 
 _YEAR_RE = re.compile(r"\((\d{4})\)\s*$")
 
@@ -56,9 +64,61 @@ def load(data_dir: Path = DATA_DIR) -> Dataset:
     movies = movies.merge(links, on="movieId", how="left")
     movies["tmdbId"] = movies["tmdbId"].astype("Int64")
 
+    movies["lang"] = None
+    movies["source"] = "movielens"
+
     ratings = ratings.dropna().drop_duplicates(["userId", "movieId"], keep="last")
     ratings = ratings[ratings["movieId"].isin(movies["movieId"])]
     return Dataset(movies=movies.reset_index(drop=True), ratings=ratings.reset_index(drop=True))
+
+
+def load_fresh(path: Path = FRESH_PATH) -> dict | None:
+    if not path.exists():
+        return None
+    return json.loads(path.read_text())
+
+
+def with_fresh(movies: pd.DataFrame, fresh: dict | None = None) -> pd.DataFrame:
+    """Append the TMDB snapshot (recent + Indian-language films) to the MovieLens catalogue.
+
+    Films MovieLens already has keep their row and only gain TMDB fields. New ones get
+    genres mapped to the MovieLens vocabulary, keywords as tags, and a language tag, so
+    the TF-IDF content model can relate them to everything else. They have no ratings.
+    """
+    fresh = load_fresh() if fresh is None else fresh
+    movies = movies.copy()
+    for col in ("tmdb_rating", "tmdb_votes", "popularity"):
+        movies[col] = np.nan
+    movies["release_date"] = None
+    if not fresh:
+        return movies
+    by_tmdb = {int(t): i for i, t in movies["tmdbId"].items() if pd.notna(t)}
+    rows = []
+    for m in fresh["movies"]:
+        lang = m.get("original_language")
+        info = {"lang": lang, "tmdb_rating": (m.get("vote_average") or 0) / 2, "tmdb_votes": m.get("vote_count") or 0,
+                "popularity": m.get("popularity") or 0, "release_date": m.get("release_in") or m.get("release_date")}
+        if m["id"] in by_tmdb:
+            i = by_tmdb[m["id"]]
+            for k, v in info.items():
+                movies.at[i, k] = v
+            continue
+        genres = [TMDB_GENRES.get(g, g) for g in m.get("genres", [])]
+        tags = sorted({k.lower() for k in m.get("keywords") or []})
+        if lang in LANGUAGES and lang != "en":
+            tags.append(f"{LANGUAGES[lang].lower()} cinema")
+        rel = info["release_date"] or ""
+        imdb = m.get("imdb_id") or ""
+        rows.append({
+            "movieId": FRESH_OFFSET + m["id"], "title": m["title"], "clean_title": m["title"],
+            "year": int(rel[:4]) if rel[:4].isdigit() else None,
+            "genres": list(dict.fromkeys(g for g in genres if g)), "tags": tags,
+            "imdbId": int(imdb[2:]) if imdb.startswith("tt") and imdb[2:].isdigit() else np.nan,
+            "tmdbId": m["id"], "source": "tmdb", "original_title": m.get("original_title"), **info,
+        })
+    out = pd.concat([movies, pd.DataFrame(rows)], ignore_index=True)
+    out["tmdbId"] = out["tmdbId"].astype("Int64")
+    return out
 
 
 def train_test_split(ratings: pd.DataFrame, test_frac: float = 0.2, seed: int = 42,

@@ -1,22 +1,36 @@
-"""Serve-time recommendation engine: loads trained artifacts once, answers fast."""
+"""Serve-time recommendation engine: loads trained artifacts once, answers fast.
+
+The catalogue has two layers:
+* MovieLens films (up to 2018) with community ratings: these drive collaborative filtering.
+* A TMDB snapshot of recent and Indian-language films with no MovieLens ratings. They are
+  cold-start items: the hybrid scores them through the content model, and lists rank them
+  by TMDB votes and popularity.
+"""
 from __future__ import annotations
 
 import json
 import pickle
 import re
 import unicodedata
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from recsys.models import neighbourhood_affinity, ranked_hybrid
+from recsys.data import FRESH_OFFSET, LANGUAGES, load_fresh
+from recsys.models import AFFINITY_WEIGHT, neighbourhood_affinity
 from recsys.pipeline import ARTIFACT_DIR
 
 from . import tmdb
 
-MIN_RATINGS_FOR_RECS = 8   # keep obscure, barely-rated titles out of top-N lists
+MIN_RATINGS_FOR_RECS = 8   # keep obscure, barely-rated MovieLens titles out of top-N lists
+MIN_TMDB_VOTES = 5         # same idea for TMDB-only films
 POPULAR_PRIOR = 30         # Bayesian average prior weight
+TMDB_PRIOR, TMDB_MEAN = 25, 3.2
+INDIAN = ("hi", "kn", "te", "ta", "ml")
+LANG_BOOST = 0.3           # ranking bonus for a language the user picked (or mostly rates)
+FRESH_YEARS = 3            # "new" = released in the last three years
 
 
 def _norm(s: str) -> str:
@@ -24,37 +38,105 @@ def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9 ]+", " ", s).strip()
 
 
+_ARTICLES = ("The", "A", "An", "Les", "La", "Le", "Il", "Das", "Die", "Der", "El", "L'")
+
+
+def display_title(t: str) -> str:
+    """MovieLens style "Boot, Das (Boat, The)" -> "Das Boot" for display (search keeps the full form)."""
+    m = re.match(r"^(.+?) \((?:a\.k\.a\. )?[^()]+\)$", t)
+    if m:
+        t = m.group(1)
+    for art in _ARTICLES:
+        if t.endswith(f", {art}"):
+            return f"{art} {t[: -len(art) - 2]}"
+    return t
+
+
+def _compact(s: str) -> str:
+    """Spelling-tolerant key: no spaces, doubled letters collapsed ("Baahubali" = "Bāhubali", "kgf" = "K.G.F")."""
+    return re.sub(r"(.)\1+", r"\1", s.replace(" ", ""))
+
+
+def _pct(x: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Percentile rank of x within mask (0..1), zero outside it."""
+    out = np.zeros(len(x))
+    idx = np.flatnonzero(mask)
+    if len(idx):
+        out[idx[np.argsort(x[idx])]] = np.linspace(0, 1, len(idx))
+    return out
+
+
 class Engine:
     def __init__(self, artifact_dir: Path = ARTIFACT_DIR):
         with open(artifact_dir / "bundle.pkl", "rb") as f:
             b = pickle.load(f)
-        self.movies: pd.DataFrame = b["movies"]
+        self.movies: pd.DataFrame = b["movies"].reset_index(drop=True)
         self.cat = b["catalog"]
         self.m = b["models"]
         self.collab_name: str = b["collaborative"]
         self.alpha: float = b["alpha"]
         metrics_path = artifact_dir / "metrics.json"
         self.metrics = json.loads(metrics_path.read_text()) if metrics_path.exists() else {}
+        mv = self.movies
+        n = self.cat.n_items
 
+        # ---- MovieLens community stats
         r = b["ratings"]
         idx = self.cat.to_idx(r)
-        n = self.cat.n_items
         self.count = np.bincount(idx, minlength=n)
         sums = np.bincount(idx, weights=r["rating"].to_numpy(), minlength=n)
         self.avg = np.divide(sums, self.count, out=np.zeros(n), where=self.count > 0)
         mu = r["rating"].mean()
         self.bayes = (sums + POPULAR_PRIOR * mu) / (self.count + POPULAR_PRIOR)
-        # "trending": most-rated during the last 3 years of the dataset
         recent = r["timestamp"] >= r["timestamp"].max() - 3 * 365 * 86400
-        rec_counts = np.bincount(idx[recent.to_numpy()], minlength=n)
-        self.trend = rec_counts * (self.bayes / 5.0) ** 2
+        self.trend = np.bincount(idx[recent.to_numpy()], minlength=n) * (self.bayes / 5.0) ** 2
         self._rbm = {int(k): v.to_numpy() for k, v in r.groupby("movieId")["rating"]}
 
-        self.genres_of = self.movies["genres"].tolist()
-        self.search_keys = [_norm(t) for t in self.movies["clean_title"]]
+        # ---- TMDB layer
+        col = lambda c, d: mv[c].to_numpy() if c in mv else np.full(n, d)  # noqa: E731
+        self.lang = np.array([x if isinstance(x, str) else "" for x in col("lang", "")], dtype=object)
+        self.tmdb_rating = np.nan_to_num(col("tmdb_rating", np.nan).astype(float))
+        self.tmdb_votes = np.nan_to_num(col("tmdb_votes", np.nan).astype(float))
+        self.popularity = np.nan_to_num(col("popularity", np.nan).astype(float))
+        self.release = np.array([x if isinstance(x, str) else "" for x in col("release_date", "")], dtype=object)
+        self.year = np.array([0 if pd.isna(y) else int(y) for y in mv["year"]])
+        self.cold = self.count == 0
+        today = date.today().isoformat()
+        self.released = np.array([not d or d <= today for d in self.release])
+        tm_q = (self.tmdb_rating * self.tmdb_votes + TMDB_PRIOR * TMDB_MEAN) / (self.tmdb_votes + TMDB_PRIOR)
+        # one quality score and one vote count across both layers
+        self.quality = np.where(self.cold, tm_q, self.bayes)
+        self.votes = np.where(self.cold, self.tmdb_votes, self.count).astype(int)
+        self.rating = np.where(self.cold, self.tmdb_rating, self.avg)
+        self.eligible = ((self.count >= MIN_RATINGS_FOR_RECS) |
+                         (self.cold & (self.tmdb_votes >= MIN_TMDB_VOTES))) & self.released
+        is_ml = ~self.cold
+        self.pop_rank = np.maximum(_pct(self.bayes * np.log1p(self.count), is_ml & self.eligible),
+                                   _pct(self.quality * np.log1p(self.tmdb_votes), self.cold & self.eligible))
+        # Cold items have no MovieLens item bias, so every model predicts them at the user's
+        # average. TMDB's (shrunk) rating stands in as their item bias.
+        self.prior_bias = np.where(self.cold, self.quality - TMDB_MEAN, 0.0)
+        self.is_new = self.year >= date.today().year - FRESH_YEARS
+
+        self.by_tmdb = {int(t): i for i, t in enumerate(mv["tmdbId"]) if pd.notna(t)}
+        self.lists = {k: [self.by_tmdb[t] for t in v if t in self.by_tmdb] for k, v in b.get("lists", {}).items()}
+        fresh = load_fresh() or {}
+        self.fetched = fresh.get("fetched")
+        for m in fresh.get("movies", []):   # posters/overviews for TMDB-only films without a network call
+            k = str(m["id"])
+            if k not in tmdb._cache:
+                tmdb._cache[k] = {x: m.get(x) for x in ("poster_path", "backdrop_path", "overview", "runtime", "tagline")}
+
+        self.genres_of = mv["genres"].tolist()
+        self.titles = [display_title(t) if not c else t for t, c in zip(mv["clean_title"], self.cold)]
+        orig = mv["original_title"] if "original_title" in mv else pd.Series([None] * n)
+        self.search_keys = [_norm(f"{t} {o}" if isinstance(o, str) and o != t else t)
+                            for t, o in zip(mv["clean_title"], orig)]
+        self.compact_keys = [_compact(k) for k in self.search_keys]
         all_genres = sorted({g for gs in self.genres_of for g in gs})
         self.genre_counts = {g: int(sum(g in gs for gs in self.genres_of)) for g in all_genres}
-        self.eligible = self.count >= MIN_RATINGS_FOR_RECS
+        present = set(self.lang) - {""}
+        self.languages = [{"code": c, "name": LANGUAGES[c]} for c in INDIAN + ("en",) if c in present]
 
     # ------------------------------------------------------------------ cards
     def card(self, i: int, extra: dict | None = None) -> dict:
@@ -62,12 +144,15 @@ class Engine:
         tm = tmdb.lookup(row["tmdbId"])
         d = {
             "id": int(row["movieId"]),
-            "title": row["clean_title"],
-            "year": None if pd.isna(row["year"]) else int(row["year"]),
+            "title": self.titles[i],
+            "year": int(self.year[i]) or None,
             "genres": row["genres"],
-            "rating": round(float(self.avg[i]), 2),
-            "score": round(float(self.bayes[i]), 2),
-            "votes": int(self.count[i]),
+            "rating": round(float(self.rating[i]), 2),
+            "score": round(float(self.quality[i]), 2),
+            "votes": int(self.votes[i]),
+            "lang": self.lang[i] or None,
+            "source": "tmdb" if self.cold[i] else "movielens",
+            "release_date": self.release[i] or None,
             "poster": tm.get("poster"),
             "backdrop": tm.get("backdrop"),
         }
@@ -84,7 +169,8 @@ class Engine:
         tm = tmdb.lookup(row["tmdbId"])
         d = self.card(i)
         d.update({
-            "tags": row["tags"][:12],
+            "tags": [t for t in row["tags"] if not t.endswith(" cinema")][:12],
+            "language": LANGUAGES.get(self.lang[i]) if self.lang[i] else None,
             "overview": tm.get("overview"),
             "runtime": tm.get("runtime"),
             "tagline": tm.get("tagline"),
@@ -99,18 +185,23 @@ class Engine:
 
     def _more_like_this(self, i: int, n: int) -> list[dict]:
         """Content neighbours re-ranked by quality, so look-alike flops don't dominate."""
-        cands = [(j, s) for j, s in self.m["content"].similar(i, 40) if self.count[j] >= 3]
-        cands.sort(key=lambda js: -(js[1] * (self.bayes[js[0]] / 5) ** 3 * np.log1p(self.count[js[0]]) ** 0.5))
-        return self._cards([j for j, _ in cands[:n]], lambda j: {"match": round(float(self.m["content"].S[i, j]), 3)})
+        S = self.m["content"].S
+        cands = [(j, s) for j, s in self.m["content"].similar(i, 40) if self.eligible[j]]
+        if len(cands) < n:  # thin neighbourhood (new films): widen with a direct TF-IDF cosine
+            X = self.m["content"].X
+            sims = (X @ X[i].T).toarray().ravel()
+            sims[i] = 0
+            have = {j for j, _ in cands}
+            cands += [(int(j), float(sims[j])) for j in np.argsort(-sims)[:80] if self.eligible[j] and j not in have]
+        cands.sort(key=lambda js: -(js[1] * (self.quality[js[0]] / 5) ** 3 * np.log1p(self.votes[js[0]]) ** 0.5))
+        top = cands[:n]
+        return self._cards([j for j, _ in top], lambda j: {"match": round(float(S[i, j] or dict(top).get(j, 0)), 3)})
 
     def _distribution(self, movie_id: int) -> list[int]:
-        r = self._ratings_by_movie().get(movie_id)
+        r = self._rbm.get(movie_id)
         if r is None:
             return [0, 0, 0, 0]
         return [int(x) for x in np.histogram(r, bins=[0, 2.5, 3.5, 4.5, 5.1])[0]]
-
-    def _ratings_by_movie(self):
-        return self._rbm
 
     def _prefetch(self, idxs) -> None:
         tmdb.ensure([self.movies.iloc[i]["tmdbId"] for i in idxs])
@@ -131,36 +222,100 @@ class Engine:
             return None
         return np.array([genre in gs for gs in self.genres_of])
 
+    def _and(self, *masks):
+        out = np.ones(self.cat.n_items, bool)
+        for m in masks:
+            if m is not None:
+                out &= m
+        return out
+
+    # MovieLens community lists (all-time)
     def popular(self, n=20, offset=0, genre=None):
         return self._cards(self._top(self.bayes * np.log1p(self.count), n, offset, self._genre_mask(genre)))
 
     def top_rated(self, n=20, offset=0, genre=None):
-        mask = self.count >= 40
-        g = self._genre_mask(genre)
-        return self._cards(self._top(self.bayes, n, offset, mask if g is None else mask & g))
-
-    def trending(self, n=20, offset=0, genre=None):
-        return self._cards(self._top(self.trend, n, offset, self._genre_mask(genre)))
+        return self._cards(self._top(self.bayes, n, offset, self._and(self.count >= 40, self._genre_mask(genre))))
 
     def hidden_gems(self, n=20, offset=0, genre=None):
         mask = (self.count >= 10) & (self.count <= 40) & (self.avg >= 4.0)
-        g = self._genre_mask(genre)
-        return self._cards(self._top(self.bayes, n, offset, mask if g is None else mask & g))
+        return self._cards(self._top(self.bayes, n, offset, self._and(mask, self._genre_mask(genre))))
+
+    # TMDB-driven lists (now)
+    def _ordered(self, idxs, n, offset, genre, released_only=True):
+        gm = self._genre_mask(genre)
+        keep = [i for i in idxs if (gm is None or gm[i]) and (self.released[i] or not released_only)]
+        return self._cards(keep[offset: offset + n])
+
+    def trending(self, n=20, offset=0, genre=None):
+        if not self.lists.get("trending"):
+            return self._cards(self._top(self.trend, n, offset, self._genre_mask(genre)))
+        order = list(dict.fromkeys(self.lists["trending"] + self.lists.get("now_playing", [])))
+        return self._ordered(order, n, offset, genre)
+
+    def new_releases(self, n=20, offset=0, genre=None, lang=None):
+        cutoff = (date.today() - timedelta(days=150)).isoformat()
+        mask = self._and(np.array([bool(d) and d >= cutoff for d in self.release]), self.released,
+                         self.tmdb_votes >= 1, self._genre_mask(genre), self.lang == lang if lang else None)
+        order = np.flatnonzero(mask)
+        order = order[np.argsort(-self.popularity[order])]
+        return self._cards(order[offset: offset + n])
+
+    def by_language(self, lang: str, n=20, offset=0, genre=None):
+        """Buzz now (TMDB popularity) blended with lasting quality, recent years first."""
+        mask = self._and(self.lang == lang, self.eligible, self._genre_mask(genre))
+        score = (0.5 * _pct(self.popularity, mask) + 0.3 * _pct(self.quality * np.log1p(self.votes), mask)
+                 + 0.2 * _pct(self.year.astype(float), mask))
+        return self._cards(self._top(score, n, offset, mask))
 
     def search(self, q: str, n=24):
         q = _norm(q)
         if not q:
             return []
-        words = q.split()
+        words, compact = q.split(), _compact(q)
         scores = np.full(self.cat.n_items, -np.inf)
         for i, key in enumerate(self.search_keys):
             if q in key:
                 scores[i] = 3 + (key.startswith(q)) + (key == q) * 2
             elif all(w in key for w in words):
                 scores[i] = 1
-        scores = scores + np.log1p(self.count) * 0.25
+            elif len(compact) >= 3 and compact in self.compact_keys[i]:   # "kgf" finds "K.G.F"
+                scores[i] = 2 + self.compact_keys[i].startswith(compact)
+        scores = scores + np.log1p(self.votes) * 0.2
         order = np.argsort(-scores)[:n]
         return self._cards([i for i in order if np.isfinite(scores[i])])
+
+    def upcoming(self, n: int = 14) -> list[dict]:
+        today = date.today()
+        lo, hi = (today + timedelta(days=1)).isoformat(), (today + timedelta(days=400)).isoformat()
+        idxs = [i for i in dict.fromkeys(self.lists.get("upcoming", []) + self.lists.get("trending", []))
+                if self.release[i] and lo <= self.release[i] <= hi]
+        idxs.sort(key=lambda i: -self.popularity[i])
+        out = []
+        for i in idxs[:n]:
+            c = self.card(i)
+            out.append({"id": str(c["id"]), "movieId": c["id"], "title": c["title"],
+                        "release": f"{self.release[i]}T00:00:00+05:30", "headline": c["title"],
+                        "tmdbId": int(self.movies.iloc[i]["tmdbId"]), "lang": c["lang"],
+                        "backdrop": c["backdrop"], "poster": c["poster"]})
+        return out
+
+    def spotlight(self, n: int = 7) -> list[dict]:
+        """Biggest films right now, one language at a time so the hero isn't all Hollywood."""
+        pool = [i for i in dict.fromkeys(self.lists.get("now_playing", []) + self.lists.get("trending", [])
+                                         + self.lists.get("recent", []))
+                if self.released[i] and self.tmdb_votes[i] >= 3 and tmdb.lookup(self.movies.iloc[i]["tmdbId"]).get("backdrop")]
+        if not pool:
+            return []
+        by_lang: dict[str, list[int]] = {}
+        for i in sorted(pool, key=lambda i: -self.popularity[i]):
+            by_lang.setdefault(self.lang[i] or "en", []).append(i)
+        order = ["en", "hi", "te", "kn", "ta", "ml"] + [k for k in by_lang if k not in ("en", "hi", "te", "kn", "ta", "ml")]
+        picked = []
+        while len(picked) < n and any(by_lang.values()):
+            for k in order:
+                if by_lang.get(k) and len(picked) < n:
+                    picked.append(by_lang[k].pop(0))
+        return self._cards(picked)
 
     # ------------------------------------------------------- recommendations
     def _vectors(self, ratings: dict[int, float]):
@@ -169,43 +324,89 @@ class Engine:
         vals = np.array([p[1] for p in pairs], dtype=float)
         return idx, vals
 
+    def _profile_affinity(self, idx, vals) -> np.ndarray:
+        """Cosine between each film's TF-IDF row and the user's taste profile (liked rows minus disliked).
+
+        Used for cold-start items, which have no item-CF neighbours and whose content
+        neighbours are mostly other new films.
+        """
+        X = self.m["content"].X
+        w = np.clip(vals - 2.75, -1, None)
+        prof = X[idx].T @ w
+        prof = prof / (np.linalg.norm(prof) + 1e-9)
+        return np.asarray(X @ prof).ravel()
+
+    def _language_preference(self, idx, vals, picked) -> np.ndarray:
+        """0..1 per film: 1 for languages the user picked, else the share of their liked films in that language."""
+        pref = {c: 1.0 for c in picked or []}
+        liked = idx[vals >= 3.5] if len(idx) else idx
+        langs = [self.lang[i] for i in liked if self.lang[i]]
+        if len(liked):
+            for c in set(langs) - {"en"}:
+                pref[c] = max(pref.get(c, 0), langs.count(c) / len(liked))
+        out = np.zeros(self.cat.n_items)
+        for c, w in pref.items():
+            out[self.lang == c] = w
+        return out
+
+    def _calibrated_affinity(self, warm_aff: np.ndarray, cold_aff: np.ndarray) -> np.ndarray:
+        """Put new films on the same scale as MovieLens films by quantile mapping.
+
+        The two affinities come from different signals (neighbourhoods vs. profile cosine),
+        so raw values aren't comparable. A new film at the 95th percentile of profile
+        cosine gets the affinity of a MovieLens film at the 95th percentile.
+        """
+        warm, cold = ~self.cold & self.eligible, self.cold & self.eligible
+        if not warm.any() or not cold.any():
+            return warm_aff
+        ref = np.sort(warm_aff[warm])
+        q = _pct(cold_aff, cold)
+        out = warm_aff.copy()
+        out[cold] = np.interp(q[cold], np.linspace(0, 1, len(ref)), ref)
+        return out
+
     def recommend(self, ratings: dict[int, float], n: int = 20, alpha: float | None = None,
                   genres: list[str] | None = None, exclude: set[int] | None = None,
-                  model: str = "hybrid", genre: str | None = None) -> dict:
+                  model: str = "hybrid", genre: str | None = None, languages: list[str] | None = None,
+                  lang: str | None = None, new_only: bool = False) -> dict:
         a = self.alpha if alpha is None else float(np.clip(alpha, 0, 1))
         idx, vals = self._vectors(ratings)
         seen = set(idx.tolist()) | {self.cat.index[m] for m in (exclude or set()) if m in self.cat.index}
+        lang_bonus = self._language_preference(idx, vals, languages)
 
         if len(idx) == 0:
-            # cold start: popularity, nudged towards the genres picked at onboarding
-            score = self.bayes * np.log1p(self.count)
+            # cold start: popularity (both layers), nudged towards picked genres, languages and recent films
+            score = self.pop_rank * (1 + 0.25 * self.is_new) * (1 + 0.6 * lang_bonus)
             if genres:
                 g = set(genres)
-                score = score * np.array([1 + 0.6 * len(g.intersection(gs)) for gs in self.genres_of])
+                score = score * np.array([1 + 0.4 * len(g.intersection(gs)) for gs in self.genres_of])
             content = collab = None
             final = score
             mode = "cold_start"
         else:
-            content = self.m["content"].predict(idx, vals)
-            collab = self.m[self.collab_name].predict(idx, vals)
+            content = np.clip(self.m["content"].predict(idx, vals) + self.prior_bias, 0.5, 5)
+            collab = np.clip(self.m[self.collab_name].predict(idx, vals) + self.prior_bias, 0.5, 5)
             if model == "content":
                 final = content
             elif model in ("item_cf", "user_cf", "svd"):
-                final = self.m[model].predict(idx, vals)
+                final = collab if model == self.collab_name else np.clip(
+                    self.m[model].predict(idx, vals) + self.prior_bias, 0.5, 5)
             else:
                 pred = a * content + (1 - a) * collab
-                final = ranked_hybrid(pred, neighbourhood_affinity(self.m["content"], self.m["item_cf"], idx, vals, a))
+                aff = neighbourhood_affinity(self.m["content"], self.m["item_cf"], idx, vals, a)
+                aff = self._calibrated_affinity(aff, self._profile_affinity(idx, vals))
+                final = pred / 5 + AFFINITY_WEIGHT * aff
             if genres:  # tiny tie-breaker for declared tastes
                 g = set(genres)
                 final = final + np.array([0.04 * len(g.intersection(gs)) for gs in self.genres_of])
+            final = final + lang_bonus * (LANG_BOOST if model == "hybrid" else 2 * LANG_BOOST)
             mode = model
 
         mask = np.ones(self.cat.n_items, bool)
         if seen:
             mask[list(seen)] = False
-        gm = self._genre_mask(genre)
-        if gm is not None:
-            mask &= gm
+        mask = self._and(mask, self._genre_mask(genre), self.lang == lang if lang else None,
+                         self.is_new if new_only else None)
         top = self._top(final, n, mask=mask)
 
         liked = idx[vals >= 3.5] if len(idx) else idx
@@ -217,7 +418,9 @@ class Engine:
                 e["predicted"] = round(float(np.clip(p, 0.5, 5)), 2)
                 e["content_score"] = round(float(content[i]), 2)
                 e["collab_score"] = round(float(collab[i]), 2)
-                e["reason"] = self._reason(i, liked if len(liked) else idx)
+                e["reason"] = self._reason(i, liked if len(liked) else idx, lang_bonus[i] > 0)
+            elif languages and self.lang[i] in languages:
+                e["reason"] = {"type": "popular", "text": f"Popular in {LANGUAGES[self.lang[i]]}"}
             else:
                 e["reason"] = {"type": "popular", "text": "Popular with movie lovers"}
             return e
@@ -230,31 +433,41 @@ class Engine:
             "items": self._cards(top, extra),
         }
 
-    def _reason(self, i: int, liked: np.ndarray) -> dict:
+    def _reason(self, i: int, liked: np.ndarray, lang_match: bool = False) -> dict:
         c = self.m["content"].explain(i, liked)
         f = self.m["item_cf"].explain(i, liked)
         if f and (not c or f[1] * 1.2 >= c[1]):
-            return {"type": "collaborative", "text": f"Fans of {self.movies.iloc[f[0]]['clean_title']} loved this",
+            return {"type": "collaborative", "text": f"Fans of {self.titles[f[0]]} loved this",
                     "movieId": int(self.cat.movie_ids[f[0]])}
+        if not c and len(liked):  # new films: closest liked title by TF-IDF cosine
+            X = self.m["content"].X
+            sims = (X[liked] @ X[i].T).toarray().ravel()
+            if sims.max() > 0.3:
+                c = (int(liked[int(np.argmax(sims))]), float(sims.max()))
+            elif lang_match:
+                return {"type": "taste", "text": f"Top {LANGUAGES[self.lang[i]]} pick for your taste"}
         if c:
-            return {"type": "content", "text": f"Because you liked {self.movies.iloc[c[0]]['clean_title']}",
+            return {"type": "content", "text": f"Because you liked {self.titles[c[0]]}",
                     "movieId": int(self.cat.movie_ids[c[0]])}
         gs = self.genres_of[i]
         return {"type": "taste", "text": f"Matches your taste in {gs[0]}" if gs else "Picked for you"}
 
-    def onboarding_pool(self, n: int = 36) -> list[dict]:
-        """Well-known, polarising-enough titles across genres for the first-run picker."""
-        score = np.log1p(self.count) * self.bayes
+    def onboarding_pool(self) -> list[dict]:
+        """Well-known titles across genres and languages for the first-run picker."""
         picked, per_genre = [], {}
+        score = np.log1p(self.count) * self.bayes
         for i in np.argsort(-score):
-            if len(picked) >= n:
+            if len(picked) >= 30:
                 break
             g = self.genres_of[i][0] if self.genres_of[i] else "Other"
-            if per_genre.get(g, 0) >= 6:
+            if per_genre.get(g, 0) >= 5:
                 continue
             per_genre[g] = per_genre.get(g, 0) + 1
-            picked.append(i)
-        return self._cards(picked)
+            picked.append(int(i))
+        for code in ("en",) + INDIAN:  # recent hits everyone has heard of
+            mask = self.cold & self.eligible & (self.lang == code) & (self.tmdb_votes >= 40)
+            picked += [int(i) for i in self._top(self.quality * np.log1p(self.tmdb_votes), 8, mask=mask)]
+        return self._cards(list(dict.fromkeys(picked)))
 
     def taste_profile(self, ratings: dict[int, float]) -> dict:
         idx, vals = self._vectors(ratings)
@@ -267,3 +480,6 @@ class Engine:
         top = sorted(weights.items(), key=lambda kv: -kv[1])[:6]
         return {"genres": [{"genre": g, "weight": round(w, 2)} for g, w in top if w > 0],
                 "average": round(float(vals.mean()), 2), "count": int(len(idx))}
+
+
+__all__ = ["Engine", "FRESH_OFFSET", "INDIAN"]

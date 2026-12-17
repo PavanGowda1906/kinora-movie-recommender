@@ -6,6 +6,12 @@ const TITLES: Record<string, string> = {
   top_rated: "Top Rated",
   trending: "Talk Of The Town",
   hidden_gems: "Hidden Gems",
+  new_releases: "Fresh In Cinemas",
+  lang_hi: "Hindi Cinema",
+  lang_kn: "Kannada Cinema",
+  lang_te: "Telugu Cinema",
+  lang_ta: "Tamil Cinema",
+  lang_ml: "Malayalam Cinema",
 };
 
 export default async function BrowsePage({ params }: { params: Promise<{ list: string }> }) {

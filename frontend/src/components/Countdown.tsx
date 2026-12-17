@@ -1,6 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Upcoming } from "@/lib/types";
 
@@ -59,24 +60,28 @@ export function CountdownCard({ item, now, className = "" }: { item: Upcoming; n
   const target = new Date(item.release).getTime();
   const p = parts(now ? target - now : 0);
   const released = now != null && target <= now;
-  const [a, b] = item.palette;
-  return (
+  const [a, b] = item.palette ?? ["#1a0b14", "#ff4f6d"];
+  const card = (
     <motion.div
       whileHover={{ scale: 1.015 }}
       whileTap={{ scale: 0.98 }}
       className={`grain relative overflow-hidden rounded-2xl ring-1 ring-white/10 ${className}`}
       style={{ background: `radial-gradient(120% 120% at 50% 0%, ${b} 0%, ${a} 55%, #050505 100%)` }}
     >
+      {item.backdrop && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={item.backdrop} alt="" loading="lazy" className="absolute inset-0 h-full w-full scale-105 object-cover opacity-60" />
+      )}
       <div className="absolute inset-0 bg-[repeating-linear-gradient(115deg,transparent_0_22px,rgba(255,255,255,0.035)_22px_24px)]" />
       <motion.div
-        className="absolute -inset-1/2 opacity-40"
+        className={`absolute -inset-1/2 ${item.backdrop ? "opacity-20" : "opacity-40"}`}
         style={{ background: `conic-gradient(from 0deg, transparent, ${b}88, transparent 40%)` }}
         animate={{ rotate: 360 }}
         transition={{ duration: 18, repeat: Infinity, ease: "linear" }}
       />
       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-black/30" />
       <div className="relative flex h-full flex-col items-center justify-center px-4 py-7 text-center">
-        <div className="mb-4 font-display text-[0.95rem] font-bold uppercase tracking-[0.28em] text-white md:text-lg">{item.headline}</div>
+        <div className="mb-4 line-clamp-2 max-w-full font-display text-[0.95rem] font-bold uppercase tracking-[0.2em] text-white drop-shadow-lg md:text-lg">{item.headline}</div>
         {released ? (
           <div className="font-display text-2xl font-black uppercase tracking-widest text-gradient">Out now</div>
         ) : (
@@ -91,9 +96,20 @@ export function CountdownCard({ item, now, className = "" }: { item: Upcoming; n
           </div>
         )}
         <div className="mt-4 text-[11px] font-medium text-white/60">
-          {item.title} · {new Date(item.release).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+          {item.headline !== item.title && <>{item.title} · </>}
+          {new Date(item.release).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}
+          {item.lang && LANG_NAMES[item.lang] && <> · {LANG_NAMES[item.lang]}</>}
         </div>
       </div>
     </motion.div>
   );
+  return item.movieId ? (
+    <Link href={`/movie/${item.movieId}`} className="block">
+      {card}
+    </Link>
+  ) : (
+    card
+  );
 }
+
+const LANG_NAMES: Record<string, string> = { hi: "Hindi", kn: "Kannada", te: "Telugu", ta: "Tamil", ml: "Malayalam", en: "English" };

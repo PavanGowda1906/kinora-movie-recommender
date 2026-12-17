@@ -16,7 +16,7 @@ from . import auth, db, tmdb  # noqa: E402
 from .engine import Engine  # noqa: E402
 
 UPCOMING_PATH = Path(__file__).resolve().parent.parent / "data" / "upcoming.json"
-LISTS = ("popular", "top_rated", "trending", "hidden_gems")
+LISTS = ("popular", "top_rated", "trending", "hidden_gems", "new_releases")
 
 
 def _int(name, default, lo=1, hi=60):
@@ -55,34 +55,32 @@ def create_app(engine: Engine | None = None) -> Flask:
     def genres():
         return {"genres": [{"name": k, "count": v} for k, v in eng.genre_counts.items()]}
 
+    @app.get("/api/languages")
+    def languages():
+        return {"languages": eng.languages}
+
     @app.get("/api/lists/<name>")
     def lists(name):
+        kw = {"n": _int("n", 20), "offset": _int("offset", 0, 0, 5000), "genre": request.args.get("genre")}
+        if name.startswith("lang_") and name[5:] in {x["code"] for x in eng.languages}:
+            return {"items": eng.by_language(name[5:], **kw)}
         if name not in LISTS:
             return jsonify(error="Unknown list"), 404
-        fn = getattr(eng, name)
-        return {"items": fn(n=_int("n", 20), offset=_int("offset", 0, 0, 5000), genre=request.args.get("genre"))}
+        return {"items": getattr(eng, name)(**kw)}
 
     @app.get("/api/home")
     def home():
         """Everything the explore page needs in one round-trip."""
         return {
+            "spotlight": eng.spotlight() or eng.popular(n=7),
             "trending": eng.trending(n=16),
-            "popular": eng.popular(n=16),
+            "new_releases": eng.new_releases(n=16),
+            "languages": [{**l, "items": eng.by_language(l["code"], n=16)} for l in eng.languages if l["code"] != "en"],
             "top_rated": eng.top_rated(n=16),
+            "popular": eng.popular(n=16),
             "hidden_gems": eng.hidden_gems(n=16),
-            "spotlight": spotlight(),
+            "fetched": eng.fetched,
         }
-
-    def spotlight():
-        """One standout title per genre, no repeats (The Matrix leads both Sci-Fi and Action)."""
-        picked, seen = [], set()
-        for gname in ("Sci-Fi", "Crime", "Animation", "Romance", "Horror", "Action", "Fantasy"):
-            for m in eng.popular(n=4, genre=gname):
-                if m["id"] not in seen:
-                    seen.add(m["id"])
-                    picked.append(m)
-                    break
-        return picked
 
     @app.get("/api/search")
     def search():
@@ -112,7 +110,7 @@ def create_app(engine: Engine | None = None) -> Flask:
     @app.get("/api/upcoming")
     def upcoming():
         from datetime import datetime, timedelta, timezone
-        items = json.loads(UPCOMING_PATH.read_text()) if UPCOMING_PATH.exists() else []
+        items = eng.upcoming() or (json.loads(UPCOMING_PATH.read_text()) if UPCOMING_PATH.exists() else [])
         cutoff = datetime.now(timezone.utc) - timedelta(days=14)  # keep "Out now" for two weeks, then drop
         items = [x for x in items if datetime.fromisoformat(x["release"]) > cutoff]
         return {"items": items, "now": time.time()}
@@ -123,7 +121,7 @@ def create_app(engine: Engine | None = None) -> Flask:
 
     @app.get("/api/onboarding")
     def onboarding():
-        return {"items": eng.onboarding_pool(), "genres": list(eng.genre_counts)}
+        return {"items": eng.onboarding_pool(), "genres": list(eng.genre_counts), "languages": eng.languages}
 
     # ------------------------------------------------------------ user
     @app.get("/api/me")
@@ -143,6 +141,10 @@ def create_app(engine: Engine | None = None) -> Flask:
         if "genres" in body:
             gs = [x for x in body["genres"] if x in eng.genre_counts][:12]
             g.con.execute("UPDATE users SET genres=? WHERE id=?", (json.dumps(gs), g.user["id"]))
+        if isinstance(body.get("languages"), list):
+            codes = {x["code"] for x in eng.languages}
+            ls = [x for x in body["languages"] if x in codes][:8]
+            g.con.execute("UPDATE users SET languages=? WHERE id=?", (json.dumps(ls), g.user["id"]))
         if body.get("onboarded"):
             g.con.execute("UPDATE users SET onboarded=1 WHERE id=?", (g.user["id"],))
         if g.user["kind"] == "guest" and isinstance(body.get("name"), str):
@@ -230,6 +232,8 @@ def create_app(engine: Engine | None = None) -> Flask:
         ratings = db.ratings_of(g.con, g.user["id"])
         exclude = set(db.watchlist_of(g.con, g.user["id"])) if request.args.get("hide_watchlist") else None
         return eng.recommend(ratings, n=_int("n", 24), alpha=alpha, genres=g.user["genres"],
-                             exclude=exclude, model=model, genre=request.args.get("genre"))
+                             exclude=exclude, model=model, genre=request.args.get("genre"),
+                             languages=g.user.get("languages"), lang=request.args.get("lang") or None,
+                             new_only=bool(request.args.get("new")))
 
     return app

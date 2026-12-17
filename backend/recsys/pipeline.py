@@ -91,11 +91,16 @@ def run(log=print, out_dir: Path = ARTIFACT_DIR) -> dict:
     tuned = tune(cat, ds.movies, train, log)
     results = evaluate(cat, ds.movies, train, test, tuned, log=log)
 
-    log("Fitting production models on all ratings")
-    final = fit_models(cat, ds.movies, ds.ratings, log)
+    # Metrics above use the MovieLens catalogue only. The served models also cover the
+    # TMDB snapshot (recent + Indian films): cold-start items placed by content alone.
+    full = D.with_fresh(ds.movies)
+    cat = Catalog(full)
+    log(f"Fitting production models on all ratings ({len(full) - len(ds.movies):,} TMDB films added)")
+    final = fit_models(cat, full, ds.ratings, log)
     out_dir.mkdir(parents=True, exist_ok=True)
     bundle = {
-        "movies": ds.movies,
+        "movies": full,
+        "lists": (D.load_fresh() or {}).get("lists", {}),
         "ratings": ds.ratings,
         "catalog": cat,
         "models": final,

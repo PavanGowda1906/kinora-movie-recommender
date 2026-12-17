@@ -289,6 +289,7 @@ class SVD:
                 bi[ii] += lr * (err - reg * bi[ii])
                 P[uu] = pu + lr * (err * qi - reg * pu)
                 Q[ii] = qi + lr * (err * pu - reg * qi)
+        Q[np.bincount(i, minlength=n_i) == 0] = 0.0   # unrated items keep no random factors
         self.bu, self.bi, self.P, self.Q = bu, bi, P, Q
         return self
 

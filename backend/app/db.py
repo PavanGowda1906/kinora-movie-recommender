@@ -50,6 +50,9 @@ def connect() -> sqlite3.Connection:
 def init() -> None:
     with connect() as con:
         con.executescript(SCHEMA)
+        cols = {r["name"] for r in con.execute("PRAGMA table_info(users)")}
+        if "languages" not in cols:  # added after the first release
+            con.execute("ALTER TABLE users ADD COLUMN languages TEXT NOT NULL DEFAULT '[]'")
 
 
 def get_or_create_user(con, uid: str, kind: str, name=None, email=None, photo=None) -> dict:
@@ -67,6 +70,7 @@ def get_or_create_user(con, uid: str, kind: str, name=None, email=None, photo=No
 def user_dict(row) -> dict:
     d = dict(row)
     d["genres"] = json.loads(d["genres"] or "[]")
+    d["languages"] = json.loads(d.get("languages") or "[]")
     d["onboarded"] = bool(d["onboarded"])
     return d
 
@@ -87,8 +91,9 @@ def merge_users(con, src: str, dst: str) -> None:
                    SELECT ?, movie_id, rating, review, updated_at FROM ratings WHERE user_id = ?""", (dst, src))
     con.execute("""INSERT OR IGNORE INTO watchlist (user_id, movie_id, added_at)
                    SELECT ?, movie_id, added_at FROM watchlist WHERE user_id = ?""", (dst, src))
-    s = con.execute("SELECT genres, onboarded FROM users WHERE id = ?", (src,)).fetchone()
+    s = con.execute("SELECT genres, languages, onboarded FROM users WHERE id = ?", (src,)).fetchone()
     if s and s["onboarded"]:
-        con.execute("UPDATE users SET genres = CASE WHEN onboarded = 1 THEN genres ELSE ? END, onboarded = 1 WHERE id = ?",
-                    (s["genres"], dst))
+        con.execute("""UPDATE users SET genres = CASE WHEN onboarded = 1 THEN genres ELSE ? END,
+                       languages = CASE WHEN onboarded = 1 THEN languages ELSE ? END, onboarded = 1 WHERE id = ?""",
+                    (s["genres"], s["languages"], dst))
     con.execute("DELETE FROM users WHERE id = ?", (src,))

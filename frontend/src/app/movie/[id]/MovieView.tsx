@@ -39,6 +39,8 @@ export function MovieView({ id }: { id: number }) {
 
   const mine = verdictFor(m.my_rating?.rating);
   const total = m.distribution.reduce((a, b) => a + b, 0) || 1;
+  const hasBreakdown = m.distribution.some((x) => x > 0);
+  const upcoming = !!m.release_date && new Date(m.release_date) > new Date();
   const kind = m.genres.slice(0, 2).join(" and ").toLowerCase() || "feature";
   const overview =
     m.overview ??
@@ -99,9 +101,14 @@ export function MovieView({ id }: { id: number }) {
                   <Clock className="h-3.5 w-3.5" /> {Math.floor(m.runtime / 60)}h {m.runtime % 60}m
                 </span>
               )}
-              <span className="flex items-center gap-1">
-                <Users className="h-3.5 w-3.5" /> {m.votes}
-              </span>
+              {m.votes > 0 && (
+                <span className="flex items-center gap-1">
+                  <Users className="h-3.5 w-3.5" /> {m.votes}
+                </span>
+              )}
+              {m.language && m.language !== "English" && (
+                <span className="rounded-full bg-brand/20 px-2 py-0.5 text-[11px] font-semibold text-brand-2">{m.language}</span>
+              )}
             </div>
             <div className="mt-3 flex flex-wrap gap-1.5">
               {m.genres.map((g) => (
@@ -174,19 +181,30 @@ export function MovieView({ id }: { id: number }) {
           <div className="rounded-3xl border border-line bg-ink-2 p-5">
             <div className="flex items-end justify-between">
               <div>
-                <h3 className="text-xs font-bold uppercase tracking-[0.2em] text-fog">Community verdict</h3>
-                <div className="mt-1 flex items-baseline gap-1.5">
-                  <span className="font-display text-4xl font-black">{m.rating.toFixed(1)}</span>
-                  <span className="text-sm text-fog">/ 5</span>
-                </div>
+                <h3 className="text-xs font-bold uppercase tracking-[0.2em] text-fog">{m.source === "tmdb" ? "TMDB verdict" : "Community verdict"}</h3>
+                {upcoming ? (
+                  <div className="mt-1 font-display text-2xl font-black">Coming {new Date(m.release_date!).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })}</div>
+                ) : (
+                  <div className="mt-1 flex items-baseline gap-1.5">
+                    <span className="font-display text-4xl font-black">{m.rating.toFixed(1)}</span>
+                    <span className="text-sm text-fog">/ 5</span>
+                  </div>
+                )}
               </div>
-              {verdictFor(m.rating) && (
+              {!upcoming && verdictFor(m.rating) && (
                 <span className="rounded-full px-3 py-1 text-xs font-bold text-black" style={{ background: verdictFor(m.rating)!.color }}>
                   {verdictFor(m.rating)!.emoji} {verdictFor(m.rating)!.label}
                 </span>
               )}
             </div>
-            <div className="mt-5 space-y-3">
+            {!hasBreakdown && (
+              <p className="mt-4 text-xs leading-relaxed text-fog">
+                {upcoming
+                  ? "Not released yet. Add it to your watchlist and rate it once you've seen it."
+                  : `${m.votes.toLocaleString()} votes on TMDB. This film is newer than the MovieLens data, so the AI places it by what it's about (content-based) until Kinora users rate it.`}
+              </p>
+            )}
+            {hasBreakdown && <div className="mt-5 space-y-3">
               {VERDICTS.map((v, k) => {
                 const p = Math.round((m.distribution[k] / total) * 100);
                 return (
@@ -208,7 +226,7 @@ export function MovieView({ id }: { id: number }) {
                   </div>
                 );
               })}
-            </div>
+            </div>}
           </div>
         </div>
       </div>

@@ -10,6 +10,9 @@ export type Movie = {
   votes: number;
   poster: string | null;
   backdrop: string | null;
+  lang?: string | null;
+  source?: "movielens" | "tmdb";
+  release_date?: string | null;
   match?: number;
   predicted?: number;
   content_score?: number;
@@ -23,6 +26,7 @@ export type Review = { rating: number; review: string; updated_at: number; name:
 
 export type MovieDetail = Movie & {
   tags: string[];
+  language: string | null;
   overview: string | null;
   runtime: number | null;
   tagline: string | null;
@@ -43,6 +47,7 @@ export type User = {
   email: string | null;
   photo: string | null;
   genres: string[];
+  languages: string[];
   onboarded: boolean;
 };
 
@@ -66,8 +71,14 @@ export type Upcoming = {
   release: string;
   headline: string;
   tmdbId?: number;
-  palette: [string, string];
+  movieId?: number;
+  lang?: string | null;
+  backdrop?: string | null;
+  poster?: string | null;
+  palette?: [string, string];
 };
+
+export type Language = { code: string; name: string };
 
 export type ModelMetrics = {
   rmse: number | null;

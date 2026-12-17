@@ -68,7 +68,7 @@ export function Hero({ items }: { items?: Movie[] }) {
             className="max-w-2xl"
           >
             <motion.div variants={item} className="mb-3 inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] backdrop-blur">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" /> Spotlight · {m.genres[0]}
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" /> {m.source === "tmdb" ? "Now trending" : "Spotlight"} · {LANG[m.lang ?? ""] ?? m.genres[0]}
             </motion.div>
             <motion.h1 variants={item} className="font-display text-[2.4rem] font-black uppercase leading-[0.92] tracking-tight md:text-7xl" style={{ textWrap: "balance" }}>
               {m.title}
@@ -82,7 +82,7 @@ export function Hero({ items }: { items?: Movie[] }) {
               <span className="text-white/40">•</span>
               <span>{m.genres.slice(0, 3).join(" / ")}</span>
               <span className="text-white/40">•</span>
-              <span>{m.votes} ratings</span>
+              <span>{m.votes.toLocaleString()} {m.source === "tmdb" ? "votes" : "ratings"}</span>
             </motion.div>
             <motion.div variants={item} className="mt-6 flex gap-3">
               <Link href={`/movie/${m.id}`} className="pointer-events-auto flex items-center gap-2 rounded-full bg-white px-6 py-3 text-sm font-bold text-black transition hover:bg-white/90 active:scale-95">
@@ -121,3 +121,5 @@ const item = {
   show: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.7, ease: [0.16, 1, 0.3, 1] as const } },
   exit: { opacity: 0, y: -10, transition: { duration: 0.25 } },
 };
+
+const LANG: Record<string, string> = { hi: "Hindi", kn: "Kannada", te: "Telugu", ta: "Tamil", ml: "Malayalam" };

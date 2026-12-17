@@ -74,3 +74,35 @@ def test_watchlist_and_profile(client):
     assert me["user"]["genres"] == ["Sci-Fi"] and me["user"]["onboarded"]
     client.delete("/api/watchlist/260", headers=h)
     assert client.get("/api/watchlist", headers=h).get_json()["items"] == []
+
+
+def test_fresh_and_indian_catalogue(client):
+    home = client.get("/api/home").get_json()
+    years = [m["year"] for m in home["trending"] if m["year"]]
+    assert years and min(years) >= 2018                       # "Talk of the town" is current
+    langs = {l["code"]: l["items"] for l in home["languages"]}
+    assert {"hi", "kn", "te", "ta", "ml"} <= set(langs) and all(len(v) >= 10 for v in langs.values())
+    assert all(m["lang"] == "kn" for m in langs["kn"])
+    assert client.get("/api/lists/lang_te?n=5").status_code == 200
+    assert client.get("/api/lists/lang_xx").status_code == 404
+    assert [m["title"] for m in client.get("/api/search?q=kgf").get_json()["items"]][:2] == ["K.G.F: Chapter 1", "K.G.F: Chapter 2"]
+    assert "Bāhubali 2: The Conclusion" in [m["title"] for m in client.get("/api/search?q=baahubali").get_json()["items"]]
+    up = client.get("/api/upcoming").get_json()["items"]
+    assert up and all("movieId" in u for u in up)
+    d = client.get(f"/api/movies/{langs['kn'][0]['id']}").get_json()
+    assert d["language"] == "Kannada" and d["poster"] and d["similar"]
+
+
+def test_new_films_reach_recommendations(client):
+    h = H()
+    for mid in (260, 1196, 2571, 1210, 589):                  # old English sci-fi only
+        client.put(f"/api/ratings/{mid}", json={"rating": 5}, headers=h)
+    items = client.get("/api/recommendations?n=20", headers=h).get_json()["items"]
+    assert 3 <= sum(m["source"] == "tmdb" for m in items) <= 17  # both layers compete
+    client.patch("/api/me", json={"languages": ["kn"]}, headers=h)
+    items = client.get("/api/recommendations?n=20", headers=h).get_json()["items"]
+    assert sum(m["lang"] == "kn" for m in items) >= 2         # a picked language shows up
+    only = client.get("/api/recommendations?n=10&lang=te", headers=h).get_json()["items"]
+    assert only and all(m["lang"] == "te" for m in only)
+    new = client.get("/api/recommendations?n=10&new=1", headers=h).get_json()["items"]
+    assert new and all(m["year"] >= 2023 for m in new)

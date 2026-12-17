@@ -1,6 +1,6 @@
 # Kinora: AI-Powered Movie Recommendation System
 
-Kinora is a hybrid movie recommender with a fast, mobile-first web app. It combines **content-based filtering** (TF-IDF + cosine similarity) with **collaborative filtering** (user-based, item-based and SVD matrix factorisation) in a **weighted hybrid**, `score = α · content + (1 − α) · collaborative`. Each method is evaluated with RMSE, MAE, Precision@K, Recall@K and F1.
+Kinora is a hybrid movie recommender with a fast, mobile-first web app, covering Hollywood classics and current Hindi, Kannada, Telugu, Tamil and Malayalam cinema. It combines **content-based filtering** (TF-IDF + cosine similarity) with **collaborative filtering** (user-based, item-based and SVD matrix factorisation) in a **weighted hybrid**, `score = α · content + (1 − α) · collaborative`. Each method is evaluated with RMSE, MAE, Precision@K, Recall@K and F1.
 
 ```
  MovieLens ──► preprocessing ──► TF-IDF features ─► Content kNN ─┐
@@ -63,8 +63,26 @@ cd backend && .venv/bin/python -m scripts.fetch_tmdb        # add --all for the 
 | **User-based CF** | The 40 most similar MovieLens users are found at request time, so new app users work instantly |
 | **SVD** | Biased matrix factorisation trained with SGD, the same algorithm as `surprise.SVD` (Koren et al. 2009) written in NumPy with no compiled dependency. Hyperparameters: 50 factors, 25 epochs, lr 0.007, reg 0.05. New users are *folded in* with a closed-form ridge solve, so no retraining is needed |
 | **Weighted hybrid** | `α·content + (1−α)·collab`. α and the collaborative partner are picked by grid search on a validation slice. The app then re-ranks the top-N by neighbourhood affinity (Deshpande & Karypis 2004) so lists reflect personal taste |
-| Cold start | No ratings yet: popularity (Bayesian average × log votes) boosted by the genres picked at onboarding |
+| Cold-start users | No ratings yet: popularity (Bayesian average × log votes) boosted by the languages and genres picked at onboarding and by recency |
+| **Cold-start items** | New and Indian films from TMDB have no MovieLens ratings (see below). The content model places them through their genres, TMDB keywords and a language token; their TMDB rating (Bayesian-shrunk) stands in for the missing item bias; their taste affinity is the cosine between the film's TF-IDF row and the user's profile, **quantile-mapped** onto the MovieLens films' affinity scale so neither layer swamps the other |
+| Languages | Picked languages, plus the share of a user's liked films in each language, add a ranking bonus; For You can also filter to one language or to new releases |
 | Explanations | Each pick says *why*: "Because you liked X" (content) or "Fans of X loved this" (collaborative) |
+
+### Two-layer catalogue
+
+MovieLens is the training data the project requires, but it ends in 2018 and is almost entirely Hollywood. The served catalogue adds a **TMDB snapshot** (`backend/catalog/fresh.json`, about 2,000 films):
+- current trending titles and what's in Indian cinemas now
+- upcoming releases
+- recent global hits
+- popular and most-voted Hindi, Kannada, Telugu, Tamil and Malayalam films
+
+The snapshot is committed, so a fresh clone works without a TMDB key. Refresh it with:
+
+```bash
+cd backend && .venv/bin/python -m scripts.fetch_fresh && .venv/bin/python -m scripts.train
+```
+
+**Evaluation stays on MovieLens only**: the TMDB films have no held-out ratings to score. Only the production models are fitted on the extended catalogue.
 
 ### Results (held-out test set, 20,164 ratings)
 
@@ -74,8 +92,8 @@ cd backend && .venv/bin/python -m scripts.fetch_tmdb        # add --all for the 
 | Content-based (TF-IDF) | 0.8672 | 0.6625 | 0.761 | 0.528 | 0.624 |
 | Item-based CF | 0.8539 | 0.6523 | 0.751 | 0.521 | 0.615 |
 | User-based CF | 0.8666 | 0.6647 | 0.752 | 0.522 | 0.616 |
-| SVD | 0.8614 | 0.6585 | 0.757 | 0.525 | 0.620 |
-| **Weighted hybrid (α = 0.45)** | **0.8461** | **0.6471** | 0.760 | 0.526 | 0.622 |
+| SVD | 0.8610 | 0.6584 | 0.756 | 0.525 | 0.620 |
+| **Weighted hybrid (α = 0.45)** | **0.8460** | **0.6470** | 0.759 | 0.526 | 0.621 |
 
 Whole-catalogue top-10 ranking, where relevant means a held-out rating of ≥ 4★:
 
@@ -92,20 +110,21 @@ Re-train any time with `cd backend && .venv/bin/python -m scripts.train`, which 
 
 ## The app (`frontend/`)
 
-- **Explore**: auto-advancing spotlight hero (drag to swipe), live release countdowns, "Talk of the Town", Top 10, genre moods, hidden gems.
+- **Explore**: spotlight hero of what's trending now (rotating across languages), live countdowns to upcoming releases, "Talk of the Town", "Fresh in Cinemas", a rail per Indian language (your languages first), genre moods, then the all-time MovieLens Top 10, favourites and hidden gems.
 - **Movie page**: parallax backdrop, a 4-step verdict scale (Pass, Decent, Loved it, Masterpiece) with a fine-tune slider and a written take, an animated community verdict split, *More like this* (content) and *Fans also loved* (collaborative).
-- **For You**: hybrid picks with an **α slider**, a model switcher (Hybrid, Content, Item CF, User CF, SVD) and a per-pick reason and match score.
-- **Onboarding**: pick genres and rate 5 movies to warm up the cold start.
+- **For You**: hybrid picks with an **α slider**, a model switcher (Hybrid, Content, Item CF, User CF, SVD), filters (new releases, a language) and a per-pick reason and match score.
+- **Onboarding**: pick languages and genres, then rate 5 movies to warm up the cold start.
+- **Search**: forgiving of spelling ("kgf" finds K.G.F, "baahubali" finds Bāhubali).
 - **Watchlist, Profile** (taste DNA, verdict split, Google sign-in), **Search** (instant), **Genres** (infinite scroll), **Model Lab**.
 
 Mobile is the primary target: bottom tab bar, safe-area insets, a bottom-sheet rating dialog, snap-scrolling rails, a top bar that hides on scroll, and `prefers-reduced-motion` support. On desktop the layout switches to top navigation with hover states.
 
 ## API
 
-`GET /api/health · /api/home · /api/lists/{popular|top_rated|trending|hidden_gems}?genre=&offset= · /api/search?q= · /api/movies/:id · /api/genres · /api/upcoming · /api/metrics · /api/onboarding`
+`GET /api/health · /api/home · /api/lists/{popular|top_rated|trending|hidden_gems|new_releases|lang_hi|lang_kn|lang_te|lang_ta|lang_ml}?genre=&offset= · /api/languages · /api/search?q= · /api/movies/:id · /api/genres · /api/upcoming · /api/metrics · /api/onboarding`
 
 Authenticated with `Authorization: Bearer <Firebase ID token>` or `X-Guest-Id: <uuid>`:
-`GET|PATCH /api/me · POST /api/auth/merge · GET /api/me/ratings · PUT|DELETE /api/ratings/:id · GET /api/watchlist · PUT|DELETE /api/watchlist/:id · GET /api/recommendations?alpha=&model=&genre=&n=`
+`GET|PATCH /api/me · POST /api/auth/merge · GET /api/me/ratings · PUT|DELETE /api/ratings/:id · GET /api/watchlist · PUT|DELETE /api/watchlist/:id · GET /api/recommendations?alpha=&model=&genre=&lang=&new=&n=`
 
 ## Tests
 

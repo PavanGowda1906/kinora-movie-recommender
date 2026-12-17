@@ -8,7 +8,7 @@ import useSWR from "swr";
 import { PosterImage } from "@/components/Poster";
 import { useMe } from "@/lib/hooks";
 import { pct } from "@/lib/rating";
-import type { Movie, Recs } from "@/lib/types";
+import type { Language, Movie, Recs } from "@/lib/types";
 
 const MODELS = [
   { key: "hybrid", label: "Hybrid AI" },
@@ -29,7 +29,12 @@ export default function ForYouPage() {
     return () => clearTimeout(t);
   }, [alpha]);
 
-  const key = `/recommendations?n=30&model=${model}${debounced != null ? `&alpha=${debounced}` : ""}`;
+  const [filter, setFilter] = useState("all");
+  const { data: langData } = useSWR<{ languages: Language[] }>("/languages");
+  const filters = [{ key: "all", label: "Everything" }, { key: "new", label: "New releases" },
+    ...(langData?.languages ?? []).map((l) => ({ key: l.code, label: l.name }))];
+  const filterQ = filter === "all" ? "" : filter === "new" ? "&new=1" : `&lang=${filter}`;
+  const key = `/recommendations?n=30&model=${model}${debounced != null ? `&alpha=${debounced}` : ""}${filterQ}`;
   const { data, isLoading } = useSWR<Recs>(key);
   const a = alpha ?? data?.alpha ?? 0.4;
   const cold = data?.mode === "cold_start";
@@ -91,10 +96,22 @@ export default function ForYouPage() {
         )}
       </div>
 
-      <div className="mt-8 grid grid-cols-1 gap-3 px-5 sm:grid-cols-2 md:px-10 lg:grid-cols-3">
+      <div className="no-scrollbar mt-8 flex gap-2 overflow-x-auto px-5 md:px-10">
+        {filters.map((f) => (
+          <button
+            key={f.key}
+            onClick={() => setFilter(f.key)}
+            className={`shrink-0 rounded-full border px-4 py-2 text-xs font-bold transition active:scale-95 ${filter === f.key ? "border-white bg-white text-black" : "border-line-2 bg-white/[0.04] text-white/80"}`}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-3 px-5 sm:grid-cols-2 md:px-10 lg:grid-cols-3">
         {isLoading && !data
           ? Array.from({ length: 6 }).map((_, i) => <div key={i} className="skeleton h-[148px] rounded-3xl" />)
-          : data?.items.map((m, i) => <RecRow key={`${model}-${m.id}`} m={m} i={i} />)}
+          : data?.items.map((m, i) => <RecRow key={`${model}-${filter}-${m.id}`} m={m} i={i} />)}
       </div>
     </div>
   );
