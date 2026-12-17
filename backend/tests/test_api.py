@@ -148,3 +148,42 @@ def test_person_filmography(client, engine, monkeypatch):
     assert [m["id"] for m in j["movies"]] == [kgf["id"]]  # films outside the catalogue are dropped
     assert j["movies"][0]["role"] == "Rocky · Music"
     assert client.get("/api/people/8").status_code == 404
+
+
+def test_newest_snapshot_wins(tmp_path, monkeypatch):
+    import json
+    from recsys import data as D
+    old, live = tmp_path / "old.json", tmp_path / "live.json"
+    old.write_text(json.dumps({"fetched": "2026-12-17", "movies": [], "lists": {"a": [1]}}))
+    monkeypatch.setattr(D, "FRESH_PATH", old)
+    monkeypatch.setattr(D, "LIVE_FRESH_PATH", live)
+    assert D.load_fresh()["lists"] == {"a": [1]}          # no live file yet → committed snapshot
+    live.write_text(json.dumps({"fetched": "2026-12-18T03:00:00+00:00", "movies": [], "lists": {"b": [2]}}))
+    assert D.load_fresh()["lists"] == {"b": [2]}          # newer refresh wins
+    live.write_text("{broken")
+    assert D.load_fresh()["lists"] == {"a": [1]}          # a corrupt refresh is ignored
+
+
+def test_hot_reload_and_refresh_schedule(engine, tmp_path, monkeypatch):
+    from app import refresher as R
+    ref = R.EngineRef(engine)
+    assert ref.cat is engine.cat and ref.current is engine
+    r = R.Refresher(ref, every_hours=0)
+    r.bundle = tmp_path / "bundle.pkl"
+    r._mtime = 0.0
+    loaded, ran = [], []
+    monkeypatch.setattr(r, "reload", lambda m=None: loaded.append(m))
+    monkeypatch.setattr(r, "run_refresh", lambda: ran.append(1))
+    r.tick()
+    assert loaded == [] and ran == []                    # nothing on disk, auto refresh off
+    r.bundle.write_bytes(b"x")
+    r.tick()
+    assert len(loaded) == 1                              # new bundle on disk → reload
+    r.every = 24
+    monkeypatch.setattr(engine, "fetched", "2000-01-01")
+    r.tick()
+    assert ran == [1]                                    # snapshot older than 24 h → refresh
+    assert R._age_hours(None) == float("inf") and R._age_hours("2999-01-01") < 0
+    other = object()
+    ref.swap(other)
+    assert ref.current is other

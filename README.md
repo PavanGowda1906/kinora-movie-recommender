@@ -76,11 +76,17 @@ MovieLens is the training data the project requires, but it ends in 2018 and is 
 - recent global hits
 - popular and most-voted Hindi, Kannada, Telugu, Tamil and Malayalam films
 
-The snapshot is committed, so a fresh clone works without a TMDB key. Refresh it with:
+The snapshot is committed, so a fresh clone works without a TMDB key.
+
+**Keeping it current.** With `AUTO_REFRESH_HOURS=24` in `backend/.env`, the server refreshes the layer itself. Once the snapshot is a day old it runs `scripts.refresh` as a low-priority background process, which re-fetches the TMDB lists into `backend/data/fresh.json` and retrains. When the new `artifacts/bundle.pkl` is written, the server loads it and swaps it in **without a restart**; requests keep being served throughout. A failed refresh keeps the current models and retries an hour later; the log is in `backend/data/refresh.log`. `GET /api/health` shows the snapshot's age and the refresh state. To refresh by hand:
 
 ```bash
-cd backend && .venv/bin/python -m scripts.fetch_fresh && .venv/bin/python -m scripts.train
+cd backend && .venv/bin/python -m scripts.refresh   # ~4 min: fetch + retrain; a running server hot-reloads
 ```
+
+Retraining by hand (`python -m scripts.train`) is also picked up live.
+
+**Film pages** fetch cast, crew, the trailer (in the film's own language when there is one) and where to stream in India (JustWatch data via TMDB) on demand. They are cached for a week in `backend/data/tmdb_extras.json`. Person pages map an actor's or director's TMDB credits onto the catalogue, and search also finds people.
 
 **Evaluation stays on MovieLens only**: the TMDB films have no held-out ratings to score. Only the production models are fitted on the extended catalogue.
 
@@ -121,7 +127,7 @@ Mobile is the primary target: bottom tab bar, safe-area insets, a bottom-sheet r
 
 ## API
 
-`GET /api/health · /api/home · /api/lists/{popular|top_rated|trending|hidden_gems|new_releases|lang_hi|lang_kn|lang_te|lang_ta|lang_ml}?genre=&offset= · /api/languages · /api/search?q= · /api/movies/:id · /api/genres · /api/upcoming · /api/metrics · /api/onboarding`
+`GET /api/health · /api/home · /api/lists/{popular|top_rated|trending|hidden_gems|new_releases|lang_hi|lang_kn|lang_te|lang_ta|lang_ml}?genre=&offset= · /api/languages · /api/search?q= · /api/movies/:id · /api/movies/:id/extras · /api/people/:id · /api/people/search?q= · /api/genres · /api/upcoming · /api/metrics · /api/onboarding`
 
 Authenticated with `Authorization: Bearer <Firebase ID token>` or `X-Guest-Id: <uuid>`:
 `GET|PATCH /api/me · POST /api/auth/merge · GET /api/me/ratings · PUT|DELETE /api/ratings/:id · GET /api/watchlist · PUT|DELETE /api/watchlist/:id · GET /api/recommendations?alpha=&model=&genre=&lang=&new=&n=`

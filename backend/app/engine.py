@@ -121,7 +121,7 @@ class Engine:
         self.by_tmdb = {int(t): i for i, t in enumerate(mv["tmdbId"]) if pd.notna(t)}
         self.lists = {k: [self.by_tmdb[t] for t in v if t in self.by_tmdb] for k, v in b.get("lists", {}).items()}
         fresh = load_fresh() or {}
-        self.fetched = fresh.get("fetched")
+        self.fetched = b.get("fetched") or fresh.get("fetched")
         for m in fresh.get("movies", []):   # posters/overviews for TMDB-only films without a network call
             k = str(m["id"])
             if k not in tmdb._cache:

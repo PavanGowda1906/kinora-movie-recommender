@@ -10,7 +10,8 @@ import numpy as np
 import pandas as pd
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "ml-latest-small"
-FRESH_PATH = Path(__file__).resolve().parent.parent / "catalog" / "fresh.json"
+FRESH_PATH = Path(__file__).resolve().parent.parent / "catalog" / "fresh.json"      # committed snapshot
+LIVE_FRESH_PATH = Path(__file__).resolve().parent.parent / "data" / "fresh.json"   # written by auto-refresh
 ML_END = "2018-09-01"          # last MovieLens rating; TMDB fills in everything after
 FRESH_OFFSET = 10_000_000      # catalogue id = FRESH_OFFSET + TMDB id, never collides with MovieLens ids
 LANGUAGES = {"en": "English", "hi": "Hindi", "kn": "Kannada", "te": "Telugu", "ta": "Tamil", "ml": "Malayalam",
@@ -72,10 +73,20 @@ def load(data_dir: Path = DATA_DIR) -> Dataset:
     return Dataset(movies=movies.reset_index(drop=True), ratings=ratings.reset_index(drop=True))
 
 
-def load_fresh(path: Path = FRESH_PATH) -> dict | None:
-    if not path.exists():
-        return None
-    return json.loads(path.read_text())
+def load_fresh(path: Path | None = None) -> dict | None:
+    """The TMDB snapshot; by default the newer of the committed one and the auto-refreshed one."""
+    paths = [path] if path else [LIVE_FRESH_PATH, FRESH_PATH]
+    best = None
+    for p in paths:
+        if not p.exists():
+            continue
+        try:
+            j = json.loads(p.read_text())
+        except json.JSONDecodeError:
+            continue
+        if best is None or str(j.get("fetched", "")) > str(best.get("fetched", "")):
+            best = j
+    return best
 
 
 def with_fresh(movies: pd.DataFrame, fresh: dict | None = None) -> pd.DataFrame:

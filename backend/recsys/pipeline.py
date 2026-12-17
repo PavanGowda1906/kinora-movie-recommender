@@ -93,21 +93,24 @@ def run(log=print, out_dir: Path = ARTIFACT_DIR) -> dict:
 
     # Metrics above use the MovieLens catalogue only. The served models also cover the
     # TMDB snapshot (recent + Indian films): cold-start items placed by content alone.
-    full = D.with_fresh(ds.movies)
+    fresh = D.load_fresh() or {}
+    full = D.with_fresh(ds.movies, fresh or None)
     cat = Catalog(full)
     log(f"Fitting production models on all ratings ({len(full) - len(ds.movies):,} TMDB films added)")
     final = fit_models(cat, full, ds.ratings, log)
     out_dir.mkdir(parents=True, exist_ok=True)
     bundle = {
         "movies": full,
-        "lists": (D.load_fresh() or {}).get("lists", {}),
+        "lists": fresh.get("lists", {}),
+        "fetched": fresh.get("fetched"),
         "ratings": ds.ratings,
         "catalog": cat,
         "models": final,
         "collaborative": tuned["collaborative"],
         "alpha": tuned["alpha"],
     }
-    with open(out_dir / "bundle.pkl", "wb") as f:
+    bundle_tmp = out_dir / "bundle.pkl.tmp"
+    with open(bundle_tmp, "wb") as f:
         pickle.dump(bundle, f, protocol=pickle.HIGHEST_PROTOCOL)
 
     metrics = {
@@ -125,7 +128,9 @@ def run(log=print, out_dir: Path = ARTIFACT_DIR) -> dict:
         "trained_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "train_seconds": round(time.time() - t0, 1),
     }
-    with open(out_dir / "metrics.json", "w") as f:
+    with open(out_dir / "metrics.json.tmp", "w") as f:
         json.dump(metrics, f, indent=2)
+    (out_dir / "metrics.json.tmp").replace(out_dir / "metrics.json")
+    bundle_tmp.replace(out_dir / "bundle.pkl")  # last, so a watching server reloads a complete set
     log(f"Done in {time.time() - t0:.0f}s → {out_dir}")
     return metrics

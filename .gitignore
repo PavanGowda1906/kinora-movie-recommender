@@ -25,3 +25,6 @@ next-env.d.ts
 .DS_Store
 frontend/AGENTS.md
 backend/data/tmdb_extras.json
+backend/data/fresh.json
+backend/data/refresh.log
+backend/artifacts/*.tmp

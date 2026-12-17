@@ -16,7 +16,7 @@ import json
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -63,7 +63,7 @@ def pages(path: str, n: int, **params) -> list[dict]:
     return out
 
 
-def main():
+def main(out_path: Path = FRESH_PATH):
     if not tmdb.enabled():
         sys.exit("Set TMDB_API_KEY or TMDB_READ_TOKEN in backend/.env first.")
     today = date.today()
@@ -126,10 +126,13 @@ def main():
         row = {k: m.get(k) for k in keep}
         row["genres"] = [genre_names.get(g) for g in m.get("genre_ids", []) if g in genre_names]
         out.append(row)
-    FRESH_PATH.parent.mkdir(parents=True, exist_ok=True)
-    FRESH_PATH.write_text(json.dumps({"fetched": today.isoformat(), "lists": lists, "movies": out},
-                                     ensure_ascii=False, separators=(",", ":")))
-    print(f"Saved {len(out)} films → {FRESH_PATH}")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    tmp = out_path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"fetched": stamp, "lists": lists, "movies": out},
+                              ensure_ascii=False, separators=(",", ":")))
+    tmp.replace(out_path)
+    print(f"Saved {len(out)} films → {out_path}")
 
 
 if __name__ == "__main__":

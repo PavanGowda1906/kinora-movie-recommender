@@ -20,7 +20,19 @@ type Home = {
   popular: Movie[];
   top_rated: Movie[];
   hidden_gems: Movie[];
+  fetched: string | null;
 };
+
+function updatedAgo(iso: string | null | undefined) {
+  if (!iso) return null;
+  const t = new Date(iso.length === 10 ? `${iso}T00:00:00Z` : iso).getTime();
+  if (Number.isNaN(t)) return null;
+  const h = Math.max(0, (Date.now() - t) / 3.6e6);
+  if (h < 1) return "updated just now";
+  if (h < 24) return `updated ${Math.floor(h)}h ago`;
+  const d = Math.floor(h / 24);
+  return `updated ${d} day${d > 1 ? "s" : ""} ago`;
+}
 
 const LANG_TAGLINE: Record<string, string> = {
   hi: "Bollywood blockbusters and gems",
@@ -70,7 +82,7 @@ export default function ExplorePage() {
       </section>
 
       <section>
-        <SectionHeader icon={Megaphone} title="Talk Of The Town" subtitle="What everyone is watching right now" href="/browse/trending" />
+        <SectionHeader icon={Megaphone} title="Talk Of The Town" subtitle={["What everyone is watching right now", updatedAgo(data?.fetched)].filter(Boolean).join(" · ")} href="/browse/trending" />
         <div className="grid grid-cols-2 gap-4 px-5 md:hidden">
           {data
             ? data.trending.slice(0, 4).map((m, i) => <MovieCard key={m.id} movie={m} size="fill" index={i} />)

@@ -14,6 +14,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 from . import auth, db, tmdb  # noqa: E402
 from .engine import Engine  # noqa: E402
+from .refresher import EngineRef, Refresher  # noqa: E402
 
 UPCOMING_PATH = Path(__file__).resolve().parent.parent / "data" / "upcoming.json"
 LISTS = ("popular", "top_rated", "trending", "hidden_gems", "new_releases")
@@ -31,7 +32,13 @@ def create_app(engine: Engine | None = None) -> Flask:
     app.json.sort_keys = False
     CORS(app, resources={r"/api/*": {"origins": os.getenv("CORS_ORIGINS", "*").split(",")}})
     db.init()
-    eng = engine or Engine()
+    eng = EngineRef(engine or Engine())
+    # Hot-reload new bundles and (if AUTO_REFRESH_HOURS > 0) refresh the TMDB layer on a schedule.
+    # Off for injected engines (tests) and when REFRESH_THREAD=0.
+    refresher = Refresher(eng, float(os.getenv("AUTO_REFRESH_HOURS", "0") or 0))
+    if engine is None and os.getenv("REFRESH_THREAD", "1") != "0":
+        refresher.start()
+    app.extensions["kinora_refresher"] = refresher
 
     @app.errorhandler(404)
     def not_found(_):
@@ -49,7 +56,7 @@ def create_app(engine: Engine | None = None) -> Flask:
     def health():
         return {"ok": True, "movies": eng.cat.n_items, "alpha": eng.alpha,
                 "collaborative": eng.collab_name, "tmdb": tmdb.enabled(),
-                "firebase": auth.firebase_enabled()}
+                "firebase": auth.firebase_enabled(), "catalogue": refresher.status()}
 
     @app.get("/api/genres")
     def genres():
