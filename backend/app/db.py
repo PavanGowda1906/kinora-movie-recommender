@@ -56,7 +56,7 @@ def get_or_create_user(con, uid: str, kind: str, name=None, email=None, photo=No
     row = con.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
     if row is None:
         con.execute(
-            "INSERT INTO users (id, kind, name, email, photo, created_at) VALUES (?,?,?,?,?,?)",
+            "INSERT OR IGNORE INTO users (id, kind, name, email, photo, created_at) VALUES (?,?,?,?,?,?)",
             (uid, kind, name, email, photo, time.time()),
         )
     elif kind == "google" and (name, email, photo) != (row["name"], row["email"], row["photo"]):
