@@ -2,6 +2,7 @@
 
 import { AnimatePresence, motion } from "framer-motion";
 import { ExternalLink, Play, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
 import type { MovieExtras, Provider } from "@/lib/types";
@@ -24,7 +25,18 @@ export function CrewLine({ extras }: { extras?: MovieExtras }) {
           <dt className="text-[11px] uppercase tracking-[0.14em] text-fog">
             {c.job}
           </dt>
-          <dd className="truncate font-semibold text-white/90">{c.name}</dd>
+          <dd className="truncate font-semibold text-white/90">
+            {c.id ? (
+              <Link
+                href={`/person/${c.id}`}
+                className="underline decoration-white/20 underline-offset-4 transition hover:decoration-white"
+              >
+                {c.name}
+              </Link>
+            ) : (
+              c.name
+            )}
+          </dd>
         </div>
       ))}
     </dl>
@@ -250,33 +262,50 @@ export function CastRail({ extras }: { extras?: MovieExtras }) {
             transition={{ delay: Math.min(i, 8) * 0.04 }}
             className="w-[92px] shrink-0 text-center md:w-[110px]"
           >
-            <div className="mx-auto aspect-square w-full overflow-hidden rounded-full bg-ink-3 ring-1 ring-white/10">
-              {c.photo ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={c.photo}
-                  alt={c.name}
-                  loading="lazy"
-                  draggable={false}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="grid h-full w-full place-items-center text-lg font-bold text-white/60">
-                  {initials(c.name)}
+            <PersonLink id={c.id}>
+              <div className="mx-auto aspect-square w-full overflow-hidden rounded-full bg-ink-3 ring-1 ring-white/10 transition duration-300 group-hover:ring-white/40 group-active:scale-95">
+                {c.photo ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={c.photo}
+                    alt={c.name}
+                    loading="lazy"
+                    draggable={false}
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="grid h-full w-full place-items-center text-lg font-bold text-white/60">
+                    {initials(c.name)}
+                  </div>
+                )}
+              </div>
+              <div className="mt-2 line-clamp-2 text-xs font-semibold leading-tight">
+                {c.name}
+              </div>
+              {c.character && (
+                <div className="mt-0.5 line-clamp-1 text-[11px] text-fog">
+                  {c.character}
                 </div>
               )}
-            </div>
-            <div className="mt-2 line-clamp-2 text-xs font-semibold leading-tight">
-              {c.name}
-            </div>
-            {c.character && (
-              <div className="mt-0.5 line-clamp-1 text-[11px] text-fog">
-                {c.character}
-              </div>
-            )}
+            </PersonLink>
           </motion.div>
         ))}
       </Rail>
     </section>
+  );
+}
+
+function PersonLink({
+  id,
+  children,
+}: {
+  id: number | null;
+  children: React.ReactNode;
+}) {
+  if (!id) return <div>{children}</div>;
+  return (
+    <Link href={`/person/${id}`} className="group block outline-none">
+      {children}
+    </Link>
   );
 }

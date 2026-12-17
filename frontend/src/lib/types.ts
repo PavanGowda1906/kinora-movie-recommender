@@ -14,6 +14,7 @@ export type Movie = {
   source?: "movielens" | "tmdb";
   release_date?: string | null;
   match?: number;
+  role?: string;
   predicted?: number;
   content_score?: number;
   collab_score?: number;
@@ -99,8 +100,21 @@ export type Metrics = {
 export type Provider = { name: string; logo: string | null };
 
 export type MovieExtras = {
-  cast: { name: string; character: string | null; photo: string | null }[];
-  crew: { name: string; job: string }[];
+  cast: { id: number | null; name: string; character: string | null; photo: string | null }[];
+  crew: { id: number | null; name: string; job: string }[];
   trailer: { key: string; name: string | null; type: string | null } | null;
   providers: { link: string | null; stream: Provider[]; rent: Provider[]; buy: Provider[]; region: string } | null;
+};
+
+export type Person = {
+  id: number;
+  name: string;
+  photo: string | null;
+  bio: string | null;
+  known_for: string | null;
+  born: string | null;
+  died: string | null;
+  place: string | null;
+  total: number;
+  movies: Movie[];
 };

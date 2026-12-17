@@ -8,6 +8,7 @@ missing titles are fetched in the background as they are browsed. Use
 from __future__ import annotations
 
 import json
+import re
 import os
 import threading
 import time
@@ -131,6 +132,7 @@ def ensure(ids, block: bool = False) -> None:
 
 EXTRAS_PATH = CACHE_PATH.with_name("tmdb_extras.json")
 EXTRAS_TTL = 7 * 24 * 3600
+EXTRAS_VERSION = 2  # bump when the stored shape changes
 REGION = os.getenv("WATCH_REGION", "IN")
 _extras: dict[str, dict] = {}
 _extras_lock = threading.Lock()
@@ -150,14 +152,14 @@ def _img(path: str | None, size: str) -> str | None:
 
 def _shape_extras(j: dict) -> dict:
     credits = j.get("credits") or {}
-    cast = [{"name": c["name"], "character": c.get("character") or None, "photo": _img(c.get("profile_path"), "w185")}
+    cast = [{"id": c.get("id"), "name": c["name"], "character": c.get("character") or None, "photo": _img(c.get("profile_path"), "w185")}
             for c in sorted(credits.get("cast", []), key=lambda c: c.get("order", 99))[:16]]
     crew, seen = [], set()
     for job in _CREW_JOBS:
         for c in [c for c in credits.get("crew", []) if c.get("job") == job][:2]:
             if c["name"] not in seen and len(crew) < 6:
                 seen.add(c["name"])
-                crew.append({"name": c["name"], "job": "Music" if job == "Original Music Composer" else
+                crew.append({"id": c.get("id"), "name": c["name"], "job": "Music" if job == "Original Music Composer" else
                              "Cinematography" if job == "Director of Photography" else job})
     vids = [v for v in (j.get("videos") or {}).get("results", []) if v.get("site") == "YouTube" and v.get("key")]
     rank = {"Trailer": 0, "Teaser": 1, "Clip": 2, "Featurette": 3}
@@ -185,28 +187,93 @@ def extras(tmdb_id) -> dict | None:
     if not k:
         return None
     now = time.time()
-    hit = _extras.get(k)
+    return _cached_fetch(k, f"/movie/{k}", {"append_to_response": "credits,videos,watch/providers",
+                                            "include_video_language": "en,hi,kn,te,ta,ml,ja,ko,fr,es,null"},
+                         _shape_extras)
+
+
+def _cached_fetch(key: str, path: str, params: dict, shape) -> dict | None:
+    """GET a TMDB resource through the extras cache; serve a stale copy if TMDB is unreachable."""
+    now = time.time()
+    hit = _extras.get(key)
+    if hit and hit.get("v") != EXTRAS_VERSION:
+        hit = None
     if hit and now - hit.get("at", 0) < EXTRAS_TTL:
         return hit["data"]
     if not enabled():
         return hit["data"] if hit else None
-    params = {"append_to_response": "credits,videos,watch/providers",
-              "include_video_language": "en,hi,kn,te,ta,ml,ja,ko,fr,es,null"}
-    headers = {}
+    params, headers = dict(params), {}
     if os.getenv("TMDB_READ_TOKEN"):
         headers["Authorization"] = f"Bearer {os.environ['TMDB_READ_TOKEN']}"
     else:
         params["api_key"] = os.environ["TMDB_API_KEY"]
     try:
-        r = requests.get(f"{API}/movie/{k}", params=params, headers=headers, timeout=6)
+        r = requests.get(f"{API}{path}", params=params, headers=headers, timeout=6)
     except requests.RequestException:
         return hit["data"] if hit else None
+    if r.status_code == 404:
+        return None
     if not r.ok:
         return hit["data"] if hit else None
-    data = _shape_extras(r.json())
+    data = shape(r.json())
     with _extras_lock:
-        _extras[k] = {"at": now, "data": data}
+        _extras[key] = {"at": now, "v": EXTRAS_VERSION, "data": data}
         tmp = EXTRAS_PATH.with_suffix(".extras.tmp")
         tmp.write_text(json.dumps(_extras))
         tmp.replace(EXTRAS_PATH)
     return data
+
+
+def _shape_person(j: dict) -> dict:
+    mc = j.get("movie_credits") or {}
+    credits: dict[int, dict] = {}
+    for c in mc.get("cast", []):
+        credits.setdefault(c["id"], {"tmdb_id": c["id"], "roles": []})["roles"].append(c.get("character") or "Actor")
+    for c in mc.get("crew", []):
+        job = {"Original Music Composer": "Music", "Director of Photography": "Cinematography"}.get(c.get("job"), c.get("job"))
+        credits.setdefault(c["id"], {"tmdb_id": c["id"], "roles": []})["roles"].append(job)
+    return {
+        "id": j.get("id"), "name": j.get("name"), "photo": _img(j.get("profile_path"), "h632"),
+        "bio": re.sub(r"\*\*|__", "", (j.get("biography") or "")).strip() or None, "known_for": j.get("known_for_department"),
+        "born": j.get("birthday"), "died": j.get("deathday"), "place": j.get("place_of_birth"),
+        "credits": list(credits.values()), "total": len(credits),
+    }
+
+
+def person(person_id: int) -> dict | None:
+    """A cast or crew member's profile and full film credits (TMDB ids)."""
+    return _cached_fetch(f"p{int(person_id)}", f"/person/{int(person_id)}", {"append_to_response": "movie_credits"},
+                         _shape_person)
+
+
+_people_search: dict[str, tuple[float, list]] = {}
+
+
+def search_people(q: str, limit: int = 10) -> list[dict]:
+    """Live TMDB people search (actors and film-makers), memoised for an hour per query."""
+    q = " ".join(q.lower().split())
+    if len(q) < 3 or not enabled():
+        return []
+    hit = _people_search.get(q)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
+    params, headers = {"query": q, "include_adult": "false"}, {}
+    if os.getenv("TMDB_READ_TOKEN"):
+        headers["Authorization"] = f"Bearer {os.environ['TMDB_READ_TOKEN']}"
+    else:
+        params["api_key"] = os.environ["TMDB_API_KEY"]
+    try:
+        r = requests.get(f"{API}/search/person", params=params, headers=headers, timeout=4)
+        rows = r.json().get("results", []) if r.ok else None
+    except (requests.RequestException, ValueError):
+        rows = None
+    if rows is None:
+        return hit[1] if hit else []
+    out = [{"id": p["id"], "name": p["name"], "photo": _img(p.get("profile_path"), "w185"),
+            "known_for": p.get("known_for_department"),
+            "titles": [k.get("title") or k.get("name") for k in p.get("known_for", [])][:2]}
+           for p in rows if p.get("profile_path") and p.get("popularity", 0) >= 1][:limit]
+    if len(_people_search) > 500:
+        _people_search.clear()
+    _people_search[q] = (time.time(), out)
+    return out

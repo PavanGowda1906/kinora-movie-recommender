@@ -2,13 +2,16 @@
 
 import { motion } from "framer-motion";
 import { Search, X } from "lucide-react";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState } from "react";
 import useSWR from "swr";
-import { MovieGrid } from "@/components/Section";
+import { MovieGrid, Rail } from "@/components/Section";
 import type { Movie } from "@/lib/types";
 
-const SUGGESTIONS = ["Interstellar", "Inception", "The Dark Knight", "Toy Story", "Pulp Fiction", "Spirited Away", "Gravity", "The Martian"];
+type PersonHit = { id: number; name: string; photo: string | null; known_for: string | null; titles: string[] };
+
+const SUGGESTIONS = ["K.G.F", "RRR", "Interstellar", "Kantara", "3 Idiots", "Spirited Away", "Premam", "Vikram", "Inception", "Yash", "Christopher Nolan", "Dangal"];
 
 function SearchInner() {
   const params = useSearchParams();
@@ -27,6 +30,10 @@ function SearchInner() {
   }, [q, router]);
 
   const { data, isLoading } = useSWR<{ items: Movie[] }>(dq ? `/search?q=${encodeURIComponent(dq)}&n=36` : null);
+  const { data: people } = useSWR<{ items: PersonHit[] }>(dq.length >= 3 ? `/people/search?q=${encodeURIComponent(dq)}` : null, {
+    revalidateOnFocus: false,
+  });
+  const hasPeople = !!people && people.items.length > 0;
 
   return (
     <div className="pt-20 md:pt-24">
@@ -37,7 +44,7 @@ function SearchInner() {
             ref={ref}
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search 11,000+ movies"
+            placeholder="Search movies, actors, directors"
             className="h-full flex-1 bg-transparent text-base outline-none placeholder:text-fog-2"
             enterKeyHint="search"
           />
@@ -67,12 +74,36 @@ function SearchInner() {
             ))}
           </div>
         </div>
-      ) : data && data.items.length === 0 ? (
-        <p className="px-5 pt-10 text-center text-fog md:px-10">No movies match “{dq}”.</p>
       ) : (
-        <div className="pt-4">
-          <MovieGrid items={data?.items} loading={isLoading && !data} />
-        </div>
+        <>
+          {hasPeople && (
+            <motion.section initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} className="pt-4">
+              <div className="mb-3 px-5 text-xs font-bold uppercase tracking-[0.2em] text-fog md:px-10">People</div>
+              <Rail>
+                {people!.items.map((p) => (
+                  <Link key={p.id} href={`/person/${p.id}`} className="group block w-[84px] text-center md:w-[100px]">
+                    <div className="aspect-square overflow-hidden rounded-full bg-ink-3 ring-1 ring-white/10 transition group-hover:ring-white/40 group-active:scale-95">
+                      {p.photo && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={p.photo} alt={p.name} loading="lazy" draggable={false} className="h-full w-full object-cover" />
+                      )}
+                    </div>
+                    <div className="mt-2 line-clamp-2 text-xs font-semibold leading-tight">{p.name}</div>
+                    <div className="mt-0.5 line-clamp-1 text-[11px] text-fog">{p.known_for === "Acting" ? "Actor" : p.known_for}</div>
+                  </Link>
+                ))}
+              </Rail>
+              {(data?.items.length ?? 0) > 0 && <div className="mb-1 mt-5 px-5 text-xs font-bold uppercase tracking-[0.2em] text-fog md:px-10">Movies</div>}
+            </motion.section>
+          )}
+          {data && data.items.length === 0 ? (
+            !hasPeople && <p className="px-5 pt-10 text-center text-fog md:px-10">No movies match “{dq}”.</p>
+          ) : (
+            <div className="pt-4">
+              <MovieGrid items={data?.items} loading={isLoading && !data} />
+            </div>
+          )}
+        </>
       )}
     </div>
   );

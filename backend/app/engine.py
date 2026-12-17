@@ -167,6 +167,18 @@ class Engine:
         t = self.movies.iloc[i]["tmdbId"]
         return None if pd.isna(t) else int(t)
 
+    def filmography(self, credits: list[dict]) -> list[dict]:
+        """Map a person's TMDB credits onto catalogue films, newest first."""
+        rows = []
+        for c in credits:
+            i = self.by_tmdb.get(int(c["tmdb_id"]))
+            if i is not None:
+                roles = [r for r in dict.fromkeys(c["roles"]) if r]
+                rows.append((i, " · ".join(roles[:2])))
+        rows.sort(key=lambda r: (-(self.year[r[0]] if self.year[r[0]] > 0 else 0), -self.pop_rank[r[0]]))
+        tmdb.ensure([self.movies.iloc[i]["tmdbId"] for i, _ in rows])
+        return [self.card(i, {"role": role}) for i, role in rows]
+
     def detail(self, movie_id: int) -> dict | None:
         i = self.cat.index.get(movie_id)
         if i is None:

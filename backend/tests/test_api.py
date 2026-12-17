@@ -123,7 +123,7 @@ def test_movie_extras_shape(client, monkeypatch):
     }
     x = tmdb._shape_extras(sample)
     assert x["trailer"]["key"] == "kn1"  # original-language trailer first
-    assert x["crew"] == [{"name": "D", "job": "Director"}, {"name": "M", "job": "Music"}]
+    assert [(c["name"], c["job"]) for c in x["crew"]] == [("D", "Director"), ("M", "Music")]
     assert [p["name"] for p in x["providers"]["stream"]] == ["P"]
     assert x["cast"][0]["photo"].endswith("/w185/a.jpg")
 
@@ -131,3 +131,20 @@ def test_movie_extras_shape(client, monkeypatch):
     r = client.get("/api/movies/1/extras")
     assert r.status_code == 200 and r.get_json()["cast"] == []
     assert client.get("/api/movies/999999999/extras").status_code == 404
+
+
+def test_person_filmography(client, engine, monkeypatch):
+    from app import tmdb
+    kgf = engine.search("kgf", n=1)[0]
+    tid = engine.tmdb_id(kgf["id"])
+    sample = {"id": 7, "name": "Someone", "profile_path": None, "biography": "", "known_for_department": "Acting",
+              "movie_credits": {"cast": [{"id": tid, "character": "Rocky"}, {"id": 1, "character": "Unknown film"}],
+                                "crew": [{"id": tid, "job": "Original Music Composer"}]}}
+    shaped = tmdb._shape_person(sample)
+    assert shaped["total"] == 2 and shaped["bio"] is None
+    assert tmdb._shape_person({**sample, "biography": "**Naveen** (born 1986)"})["bio"] == "Naveen (born 1986)"
+    monkeypatch.setattr(tmdb, "person", lambda pid: shaped if pid == 7 else None)
+    j = client.get("/api/people/7").get_json()
+    assert [m["id"] for m in j["movies"]] == [kgf["id"]]  # films outside the catalogue are dropped
+    assert j["movies"][0]["role"] == "Rocky · Music"
+    assert client.get("/api/people/8").status_code == 404

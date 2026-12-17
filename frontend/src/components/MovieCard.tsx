@@ -68,6 +68,7 @@ export function MovieCard({ movie, size = "md", index = 0, showMeta = true, badg
                 </>
               )}
             </div>
+            {movie.role && <div className="mt-0.5 line-clamp-1 text-[11.5px] text-brand-2/90">{movie.role}</div>}
           </div>
         )}
       </Link>

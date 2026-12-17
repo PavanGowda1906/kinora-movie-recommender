@@ -117,6 +117,19 @@ def create_app(engine: Engine | None = None) -> Flask:
         resp.headers["Cache-Control"] = "public, max-age=3600"
         return resp
 
+    @app.get("/api/people/search")
+    def people_search():
+        return {"items": tmdb.search_people(request.args.get("q", ""))}
+
+    @app.get("/api/people/<int:person_id>")
+    def person(person_id):
+        p = tmdb.person(person_id)
+        if not p:
+            return jsonify(error="Person not found"), 404
+        out = {k: v for k, v in p.items() if k != "credits"}
+        out["movies"] = eng.filmography(p["credits"])
+        return out
+
     @app.get("/api/upcoming")
     def upcoming():
         from datetime import datetime, timedelta, timezone
