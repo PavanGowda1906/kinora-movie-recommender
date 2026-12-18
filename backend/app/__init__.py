@@ -66,6 +66,31 @@ def create_app(engine: Engine | None = None) -> Flask:
     def languages():
         return {"languages": eng.languages}
 
+    @app.get("/api/browse")
+    def browse():
+        args = request.args
+        sort = args.get("sort", "popular")
+        if sort not in eng.SORTS:
+            return jsonify(error=f"sort must be one of {', '.join(eng.SORTS)}"), 400
+
+        def num(k, cast=int):
+            try:
+                return cast(args[k]) if args.get(k) else None
+            except ValueError:
+                return None
+        return {"items": eng.browse(n=_int("n", 24), offset=_int("offset", 0, 0, 20000), genre=args.get("genre") or None,
+                                    lang=args.get("lang") or None, sort=sort, year_from=num("year_from"),
+                                    year_to=num("year_to"), min_rating=num("min_rating", float),
+                                    kind=args.get("kind") or None,
+                                    prefer=[c for c in args.get("prefer", "").split(",") if c][:6] or None)}
+
+    @app.get("/api/filters")
+    def filters():
+        years = eng.year[eng.eligible & (eng.year > 0)]
+        return {"genres": [g for g, k in sorted(eng.genre_counts.items(), key=lambda kv: -kv[1]) if k >= 20],
+                "languages": eng.all_languages, "sorts": list(eng.SORTS),
+                "years": [int(years.min()), int(years.max())]}
+
     @app.get("/api/lists/<name>")
     def lists(name):
         kw = {"n": _int("n", 20), "offset": _int("offset", 0, 0, 5000), "genre": request.args.get("genre")}

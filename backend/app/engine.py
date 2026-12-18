@@ -45,8 +45,17 @@ def franchise_key(title: str) -> str:
     return " ".join(toks)
 
 
+# Display names for filtering (the training-side LANGUAGES table only drives "<language> cinema" tags).
+LANG_NAMES = {**LANGUAGES, "it": "Italian", "de": "German", "ru": "Russian", "pt": "Portuguese", "sv": "Swedish",
+              "da": "Danish", "no": "Norwegian", "fi": "Finnish", "nl": "Dutch", "pl": "Polish", "tr": "Turkish",
+              "fa": "Persian", "ar": "Arabic", "he": "Hebrew", "th": "Thai", "id": "Indonesian", "cs": "Czech",
+              "hu": "Hungarian", "el": "Greek", "ro": "Romanian", "uk": "Ukrainian", "mr": "Marathi",
+              "bn": "Bengali", "pa": "Punjabi", "gu": "Gujarati", "tl": "Filipino", "vi": "Vietnamese",
+              "ms": "Malay", "or": "Odia", "is": "Icelandic", "sr": "Serbian", "hr": "Croatian", "et": "Estonian"}
+
+
 def lang_name(code: str | None) -> str | None:
-    return LANGUAGES.get(code) if code else None
+    return LANG_NAMES.get(code) if code else None
 
 
 _ARTICLES = ("The", "A", "An", "Les", "La", "Le", "Il", "Das", "Die", "Der", "El", "L'")
@@ -105,7 +114,8 @@ class Engine:
             ml_lang = json.loads(ML_LANGUAGES.read_text())
             for i, t in enumerate(mv["tmdbId"]):
                 if not self.lang[i] and pd.notna(t):
-                    self.lang[i] = ml_lang.get(str(int(t)), "")
+                    code = ml_lang.get(str(int(t)), "")
+                    self.lang[i] = "zh" if code == "cn" else code   # TMDB uses cn for Cantonese titles
         self.tmdb_rating = np.nan_to_num(col("tmdb_rating", np.nan).astype(float))
         self.tmdb_votes = np.nan_to_num(col("tmdb_votes", np.nan).astype(float))
         self.popularity = np.nan_to_num(col("popularity", np.nan).astype(float))
@@ -119,6 +129,10 @@ class Engine:
         self.quality = np.where(self.cold, tm_q, self.bayes)
         self.votes = np.where(self.cold, self.tmdb_votes, self.count).astype(int)
         self.rating = np.where(self.cold, self.tmdb_rating, self.avg)
+        # for "top rated" sorting: a much stronger prior on TMDB scores so a few hundred early votes
+        # on a brand-new release can't outrank long-established classics
+        self.rating_rank = np.where(self.cold, (self.tmdb_rating * self.tmdb_votes + 300 * TMDB_MEAN)
+                                    / (self.tmdb_votes + 300), self.bayes)
         self.eligible = ((self.count >= MIN_RATINGS_FOR_RECS) |
                          (self.cold & (self.tmdb_votes >= MIN_TMDB_VOTES))) & self.released
         is_ml = ~self.cold
@@ -143,6 +157,7 @@ class Engine:
         self.titles = [display_title(t) if not c else t for t, c in zip(mv["clean_title"], self.cold)]
         orig = mv["original_title"] if "original_title" in mv else pd.Series([None] * n)
         self.franchise = [franchise_key(t) for t in self.titles]
+        self.kind = np.array([k if isinstance(k, str) else "movie" for k in col("kind", "movie")], dtype=object)
         self.title_index = TitleIndex(
             [[d, t, o if isinstance(o, str) else None] for d, t, o in zip(self.titles, mv["clean_title"], orig)],
             self.year, self.pop_rank)
@@ -150,6 +165,9 @@ class Engine:
         self.genre_counts = {g: int(sum(g in gs for gs in self.genres_of)) for g in all_genres}
         present = set(self.lang) - {""}
         self.languages = [{"code": c, "name": LANGUAGES[c]} for c in INDIAN + ("en",) if c in present]
+        counts = pd.Series(self.lang[self.eligible & (self.lang != "")]).value_counts()
+        self.all_languages = [{"code": c, "name": LANG_NAMES[c], "count": int(k)}
+                              for c, k in counts.items() if c in LANG_NAMES and k >= 10]
 
     # ------------------------------------------------------------------ cards
     def card(self, i: int, extra: dict | None = None) -> dict:
@@ -208,7 +226,7 @@ class Engine:
         d = self.card(i)
         d.update({
             "tags": [t for t in row["tags"] if not t.endswith(" cinema")][:12],
-            "language": LANGUAGES.get(self.lang[i]) if self.lang[i] else None,
+            "language": lang_name(self.lang[i]),
             "overview": tm.get("overview"),
             "runtime": tm.get("runtime"),
             "tagline": tm.get("tagline"),
@@ -278,6 +296,74 @@ class Engine:
     def hidden_gems(self, n=20, offset=0, genre=None):
         mask = (self.count >= 10) & (self.count <= 40) & (self.avg >= 4.0)
         return self._cards(self._top(self.bayes, n, offset, self._and(mask, self._genre_mask(genre))))
+
+    # ---- browse: one sortable, filterable view over both catalogue layers
+    SORTS = ("popular", "rating", "newest", "oldest", "trending", "title")
+
+    def browse(self, n=24, offset=0, genre=None, lang=None, sort="popular", year_from=None, year_to=None,
+               min_rating=None, kind=None, prefer: list[str] | None = None) -> list[dict]:
+        """Filter by genre / language / year range / minimum rating / kind, then sort.
+
+        Every sort uses signals both layers have (percentile popularity, Bayesian quality, release
+        date), so new and non-English films compete fairly, and ties break on catalogue order so
+        infinite scroll never repeats a film.
+        """
+        mask = self._and(self.eligible, self._genre_mask(genre), self.lang == lang if lang else None,
+                         self.year >= year_from if year_from else None,
+                         (self.year <= year_to) & (self.year > 0) if year_to else None,
+                         self.quality >= min_rating if min_rating else None,
+                         self.kind == kind if kind else None)
+        if sort == "rating":   # needs real support behind the average
+            mask = mask & ((self.count >= 25) | (self.cold & (self.tmdb_votes >= 80)))
+        idx = np.flatnonzero(mask)
+        tie = idx  # stable final key
+        date_key = np.array([self.release[i] or (f"{self.year[i]:04d}-07-01" if self.year[i] else "") for i in idx])
+        if sort == "rating":
+            order = np.lexsort((tie, -self.pop_rank[idx], -np.round(self.rating_rank[idx], 3)))
+        elif sort in ("newest", "oldest"):
+            dk = np.unique(date_key, return_inverse=True)[1]
+            order = np.lexsort((tie, -self.pop_rank[idx], -dk if sort == "newest" else dk))
+        elif sort == "trending":
+            order = np.lexsort((tie, -self.pop_rank[idx], -self.popularity[idx]))
+        elif sort == "title":
+            keys = np.array([self.titles[i].lower() for i in idx])
+            order = np.lexsort((tie, keys))
+        else:
+            pop = self.pop_rank[idx] + (0.15 * np.isin(self.lang[idx], prefer) if prefer else 0)
+            order = np.lexsort((tie, -pop))
+        ranked = idx[order]
+        if sort == "popular" and not lang:
+            ranked = self._mix_languages(ranked, boost=prefer)
+        page = ranked[offset: offset + n]
+        tmdb.ensure([self.movies.iloc[i]["tmdbId"] for i in page])
+        return [self.card(int(i)) for i in page]
+
+    def _mix_languages(self, ranked: np.ndarray, window: int = 10, cap: int = 5, boost=None) -> np.ndarray:
+        """Keep popularity order, but no language takes more than `cap` of every `window` slots
+        (otherwise English, ~80% of the catalogue, fills every genre page)."""
+        score = self.pop_rank + (0.15 * np.isin(self.lang, boost) if boost else 0)
+        queues: dict[str, list[int]] = {}
+        for i in ranked:
+            queues.setdefault(self.lang[i] or "?", []).append(int(i))
+        heads = {k: 0 for k in queues}
+        out: list[int] = []
+        recent: list[str] = []
+        while len(out) < len(ranked):
+            best = None
+            for k, q in queues.items():
+                h = heads[k]
+                if h >= len(q):
+                    continue
+                if recent[-(window - 1):].count(k) >= cap and any(
+                        heads[o] < len(queues[o]) for o in queues if o != k and recent[-(window - 1):].count(o) < cap):
+                    continue
+                if best is None or score[q[h]] > score[queues[best][heads[best]]] or (
+                        score[q[h]] == score[queues[best][heads[best]]] and q[h] < queues[best][heads[best]]):
+                    best = k
+            out.append(queues[best][heads[best]])
+            heads[best] += 1
+            recent.append(best)
+        return np.array(out, dtype=int)
 
     # TMDB-driven lists (now)
     def _ordered(self, idxs, n, offset, genre, released_only=True):

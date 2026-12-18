@@ -12,10 +12,34 @@ const HUES: Record<string, string> = {
 
 export default function GenresPage() {
   const { data } = useSWR<{ genres: { name: string; count: number }[] }>("/genres");
+  const { data: langs } = useSWR<{ languages: { code: string; name: string; count: number }[] }>("/filters");
   return (
     <div className="px-5 pt-20 md:px-10 md:pt-24">
-      <h1 className="font-display text-3xl font-black uppercase md:text-5xl">Genres</h1>
-      <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
+      <h1 className="font-display text-3xl font-black uppercase md:text-5xl">Browse</h1>
+      <Link
+        href="/browse/all"
+        className="mt-6 flex items-center justify-between rounded-2xl border border-line-2 bg-gradient-to-r from-brand/25 to-transparent px-5 py-4 transition active:scale-[0.98]"
+      >
+        <span>
+          <span className="block text-lg font-bold">All movies</span>
+          <span className="text-xs text-white/70">Sort and filter by language, genre, era and rating</span>
+        </span>
+        <span className="text-2xl">→</span>
+      </Link>
+      {langs && langs.languages.length > 0 && (
+        <>
+          <h2 className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-fog">Languages</h2>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {langs.languages.map((l) => (
+              <Link key={l.code} href={`/browse/lang_${l.code}`} className="rounded-full border border-line-2 bg-white/[0.04] px-3.5 py-1.5 text-sm transition hover:bg-white/10">
+                {l.name} <span className="text-fog">{l.count.toLocaleString()}</span>
+              </Link>
+            ))}
+          </div>
+        </>
+      )}
+      <h2 className="mt-8 text-xs font-bold uppercase tracking-[0.2em] text-fog">Genres</h2>
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
         {!data && Array.from({ length: 12 }).map((_, i) => <div key={i} className="skeleton h-28 rounded-2xl" />)}
         {data?.genres.map((g, i) => (
           <motion.div key={g.name} initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: i * 0.03 }}>
