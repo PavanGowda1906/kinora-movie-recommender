@@ -15,6 +15,7 @@ export type Movie = {
   release_date?: string | null;
   match?: number;
   role?: string;
+  kind?: "movie" | "tv";
   predicted?: number;
   content_score?: number;
   collab_score?: number;
@@ -40,6 +41,10 @@ export type MovieDetail = Movie & {
   my_rating?: { rating: number; review: string | null } | null;
   in_watchlist?: boolean;
   in_theatres?: boolean;
+  tmdb_url?: string | null;
+  seasons?: number | null;
+  episodes?: number | null;
+  status?: string | null;
 };
 
 export type User = {

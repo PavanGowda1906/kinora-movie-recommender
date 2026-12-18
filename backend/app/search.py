@@ -167,8 +167,8 @@ class TitleIndex:
             if score > best[i]:
                 best[i] = score
 
-        if not best.any() and len(qsq) >= 4 and jac is not None:
-            # nothing matched at all: accept looser spellings ("devra" → Devara), best guesses first
+        if not best.any() and 4 <= len(qsq) <= 8 and jac is not None:
+            # nothing matched a short word: accept looser spellings ("devra" → Devara), best guesses first
             hit = jac >= 0.34
             np.maximum.at(best, self.fz_item[hit], 40 * jac[hit])
 

@@ -14,6 +14,9 @@ FRESH_PATH = Path(__file__).resolve().parent.parent / "catalog" / "fresh.json"  
 LIVE_FRESH_PATH = Path(__file__).resolve().parent.parent / "data" / "fresh.json"   # written by auto-refresh
 ML_END = "2018-09-01"          # last MovieLens rating; TMDB fills in everything after
 FRESH_OFFSET = 10_000_000      # catalogue id = FRESH_OFFSET + TMDB id, never collides with MovieLens ids
+TV_OFFSET = 20_000_000         # series: TV_OFFSET + TMDB TV id (TMDB's TV ids are a separate namespace)
+TV_GENRES = {"Action & Adventure": ["Action", "Adventure"], "Sci-Fi & Fantasy": ["Sci-Fi", "Fantasy"],
+             "War & Politics": ["War"], "Kids": ["Children"], "Family": ["Children"]}
 LANGUAGES = {"en": "English", "hi": "Hindi", "kn": "Kannada", "te": "Telugu", "ta": "Tamil", "ml": "Malayalam",
              "ko": "Korean", "ja": "Japanese", "es": "Spanish", "fr": "French", "zh": "Chinese",
              "it": "Italian", "de": "German", "pt": "Portuguese", "tr": "Turkish", "th": "Thai", "ru": "Russian",
@@ -129,8 +132,30 @@ def with_fresh(movies: pd.DataFrame, fresh: dict | None = None) -> pd.DataFrame:
             "imdbId": int(imdb[2:]) if imdb.startswith("tt") and imdb[2:].isdigit() else np.nan,
             "tmdbId": m["id"], "source": "tmdb", "original_title": m.get("original_title"), **info,
         })
+    # Series: content-only items like new films. They get no tmdbId (that column means a TMDB *movie*
+    # id everywhere); their TV id lives in tmdb_tv.
+    for m in fresh.get("shows", []):
+        lang = m.get("original_language")
+        genres = [g for name in m.get("genres", []) for g in TV_GENRES.get(name, [name])]
+        tags = sorted({k.lower() for k in m.get("keywords") or []}) + ["tv series"]
+        if lang in LANGUAGES and lang != "en":
+            tags.append(f"{LANGUAGES[lang].lower()} cinema")
+        rel = m.get("first_air_date") or ""
+        imdb = m.get("imdb_id") or ""
+        rows.append({
+            "movieId": TV_OFFSET + m["id"], "title": m["name"], "clean_title": m["name"],
+            "year": int(rel[:4]) if rel[:4].isdigit() else None,
+            "genres": list(dict.fromkeys(g for g in genres if g)), "tags": tags,
+            "imdbId": int(imdb[2:]) if imdb.startswith("tt") and imdb[2:].isdigit() else np.nan,
+            "tmdbId": None, "tmdb_tv": m["id"], "kind": "tv", "source": "tmdb",
+            "original_title": m.get("original_name"), "lang": lang,
+            "tmdb_rating": (m.get("vote_average") or 0) / 2, "tmdb_votes": m.get("vote_count") or 0,
+            "popularity": m.get("popularity") or 0, "release_date": rel or None,
+            "seasons": m.get("seasons"), "episodes": m.get("episodes"), "status": m.get("status"),
+        })
     out = pd.concat([movies, pd.DataFrame(rows)], ignore_index=True)
     out["tmdbId"] = out["tmdbId"].astype("Int64")
+    out["kind"] = out["kind"].fillna("movie") if "kind" in out else "movie"
     return out
 
 

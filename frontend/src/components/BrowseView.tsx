@@ -40,7 +40,7 @@ const RATINGS = [
 type Filters = { genres: string[]; languages: { code: string; name: string; count: number }[]; sorts: string[]; years: number[] };
 
 /** Sortable, filterable grid over the whole catalogue. `fixed` pins a genre or language (genre / language pages). */
-export function BrowseView({ title, subtitle, fixed = {} }: { title: string; subtitle?: string; fixed?: { genre?: string; lang?: string } }) {
+export function BrowseView({ title, subtitle, fixed = {} }: { title: string; subtitle?: string; fixed?: { genre?: string; lang?: string; kind?: string } }) {
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -52,6 +52,7 @@ export function BrowseView({ title, subtitle, fixed = {} }: { title: string; sub
   const genre = fixed.genre ?? params.get("genre") ?? "";
   const era = ERAS.find((e) => e.key === (params.get("era") ?? "")) ?? ERAS[0];
   const rating = params.get("rating") ?? "";
+  const kind = fixed.kind ?? params.get("kind") ?? "";
   const prefer = me?.user.languages?.join(",") ?? "";
 
   const set = (k: string, v: string) => {
@@ -60,7 +61,7 @@ export function BrowseView({ title, subtitle, fixed = {} }: { title: string; sub
     else next.delete(k);
     router.replace(`${pathname}${next.size ? `?${next}` : ""}`, { scroll: false });
   };
-  const active = [!fixed.lang && lang, !fixed.genre && genre, era.key, rating].filter(Boolean).length;
+  const active = [!fixed.lang && lang, !fixed.genre && genre, era.key, rating, !fixed.kind && kind].filter(Boolean).length;
 
   const query = useMemo(() => {
     const q = new URLSearchParams({ sort, n: String(PAGE) });
@@ -70,8 +71,9 @@ export function BrowseView({ title, subtitle, fixed = {} }: { title: string; sub
     if (era.to) q.set("year_to", String(era.to));
     if (rating) q.set("min_rating", rating);
     if (prefer && !lang) q.set("prefer", prefer);
+    if (kind) q.set("kind", kind);
     return q.toString();
-  }, [sort, genre, lang, era, rating, prefer]);
+  }, [sort, genre, lang, era, rating, prefer, kind]);
 
   const { data, size, setSize, isLoading, isValidating } = useSWRInfinite<{ items: Movie[] }>(
     (i, prev) => (prev && prev.items.length < PAGE ? null : `/browse?${query}&offset=${i * PAGE}`),
@@ -107,6 +109,9 @@ export function BrowseView({ title, subtitle, fixed = {} }: { title: string; sub
         </div>
         <div className="no-scrollbar mt-2.5 flex items-center gap-2 overflow-x-auto px-5 md:px-10">
           <SlidersHorizontal className="h-4 w-4 shrink-0 text-fog" />
+          {!fixed.kind && (
+            <Pick label="Movies" value={kind} onChange={(v) => set("kind", v)} options={[{ key: "", label: "Movies" }, { key: "tv", label: "Series" }]} />
+          )}
           {!fixed.lang && (
             <Pick label="Language" value={lang} onChange={(v) => set("lang", v)} options={[{ key: "", label: "All languages" }, ...(filters?.languages ?? []).map((l) => ({ key: l.code, label: l.name }))]} />
           )}

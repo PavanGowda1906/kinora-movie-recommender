@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { Clapperboard, Flame, Gem, Languages, Megaphone, Sparkles, Timer, Trophy, Wand2 } from "lucide-react";
+import { Clapperboard, Flame, Gem, Languages, Megaphone, Sparkles, Timer, Trophy, Tv, Wand2 } from "lucide-react";
 import Link from "next/link";
 import useSWR from "swr";
 import { CountdownCard, useNow } from "@/components/Countdown";
@@ -20,6 +20,7 @@ type Home = {
   popular: Movie[];
   top_rated: Movie[];
   hidden_gems: Movie[];
+  series?: Movie[];
   fetched: string | null;
 };
 
@@ -127,6 +128,13 @@ export default function ExplorePage() {
           ))}
         </div>
       </section>
+
+      {(!data || (data.series?.length ?? 0) > 0) && (
+        <section>
+          <SectionHeader icon={Tv} title="Series To Binge" subtitle="The shows everyone is watching and rewatching" href="/browse/series" />
+          <MovieRail items={data?.series} loading={!data} />
+        </section>
+      )}
 
       <section>
         <SectionHeader icon={Trophy} title="Top 10 All Time" subtitle="Highest rated by the MovieLens community" href="/browse/top_rated" />

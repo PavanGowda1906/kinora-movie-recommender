@@ -21,7 +21,7 @@ export default function GenresPage() {
         className="mt-6 flex items-center justify-between rounded-2xl border border-line-2 bg-gradient-to-r from-brand/25 to-transparent px-5 py-4 transition active:scale-[0.98]"
       >
         <span>
-          <span className="block text-lg font-bold">All movies</span>
+          <span className="block text-lg font-bold">All movies &amp; series</span>
           <span className="text-xs text-white/70">Sort and filter by language, genre, era and rating</span>
         </span>
         <span className="text-2xl">→</span>

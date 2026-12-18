@@ -116,6 +116,10 @@ class Engine:
                 if not self.lang[i] and pd.notna(t):
                     code = ml_lang.get(str(int(t)), "")
                     self.lang[i] = "zh" if code == "cn" else code   # TMDB uses cn for Cantonese titles
+        # series (kind "tv") are content-only items with their own TMDB id namespace
+        self.kind = np.array([k if isinstance(k, str) else "movie" for k in col("kind", "movie")], dtype=object)
+        self.is_tv = self.kind == "tv"
+        self.tmdb_tv = [int(t) if isinstance(t, (int, float)) and not pd.isna(t) else None for t in col("tmdb_tv", None)]
         self.tmdb_rating = np.nan_to_num(col("tmdb_rating", np.nan).astype(float))
         self.tmdb_votes = np.nan_to_num(col("tmdb_votes", np.nan).astype(float))
         self.popularity = np.nan_to_num(col("popularity", np.nan).astype(float))
@@ -133,31 +137,40 @@ class Engine:
         # on a brand-new release can't outrank long-established classics
         self.rating_rank = np.where(self.cold, (self.tmdb_rating * self.tmdb_votes + 300 * TMDB_MEAN)
                                     / (self.tmdb_votes + 300), self.bayes)
-        self.eligible = ((self.count >= MIN_RATINGS_FOR_RECS) |
-                         (self.cold & (self.tmdb_votes >= MIN_TMDB_VOTES))) & self.released
+        listable = ((self.count >= MIN_RATINGS_FOR_RECS) |
+                    (self.cold & (self.tmdb_votes >= MIN_TMDB_VOTES))) & self.released
+        # `eligible` = films. Every existing list, rail and recommendation stays films-only; series
+        # are opted into explicitly (kind="tv") through eligible_for().
+        self.eligible = listable & ~self.is_tv
+        self.eligible_tv = listable & self.is_tv & (self.tmdb_votes >= 20)
         is_ml = ~self.cold
         self.pop_rank = np.maximum(_pct(self.bayes * np.log1p(self.count), is_ml & self.eligible),
                                    _pct(self.quality * np.log1p(self.tmdb_votes), self.cold & self.eligible))
+        self.pop_rank = np.where(self.is_tv, _pct(self.quality * np.log1p(self.tmdb_votes), self.eligible_tv),
+                                 self.pop_rank)
         # Cold items have no MovieLens item bias, so every model predicts them at the user's
         # average. TMDB's (shrunk) rating stands in as their item bias.
         self.prior_bias = np.where(self.cold, self.quality - TMDB_MEAN, 0.0)
         self.is_new = self.year >= date.today().year - FRESH_YEARS
 
         self.by_tmdb = {int(t): i for i, t in enumerate(mv["tmdbId"]) if pd.notna(t)}
-        self.lists = {k: [self.by_tmdb[t] for t in v if t in self.by_tmdb] for k, v in b.get("lists", {}).items()}
+        self.by_tmdb_tv = {t: i for i, t in enumerate(self.tmdb_tv) if t is not None}
+        self.lists = {k: [(self.by_tmdb_tv if k.startswith("tv_") else self.by_tmdb)[t] for t in v
+                          if t in (self.by_tmdb_tv if k.startswith("tv_") else self.by_tmdb)]
+                      for k, v in b.get("lists", {}).items()}
         fresh = load_fresh() or {}
         self.fetched = b.get("fetched") or fresh.get("fetched")
         self._now_playing = set(self.lists.get("now_playing", []))
-        for m in fresh.get("movies", []):   # posters/overviews for TMDB-only films without a network call
-            k = str(m["id"])
-            if k not in tmdb._cache:
-                tmdb._cache[k] = {x: m.get(x) for x in ("poster_path", "backdrop_path", "overview", "runtime", "tagline")}
+        for kind, rows in (("", fresh.get("movies", [])), ("tv", fresh.get("shows", []))):
+            for m in rows:   # posters/overviews for TMDB-only titles without a network call
+                k = f"{kind}{m['id']}"
+                if k not in tmdb._cache:
+                    tmdb._cache[k] = {x: m.get(x) for x in ("poster_path", "backdrop_path", "overview", "runtime", "tagline")}
 
         self.genres_of = mv["genres"].tolist()
         self.titles = [display_title(t) if not c else t for t, c in zip(mv["clean_title"], self.cold)]
         orig = mv["original_title"] if "original_title" in mv else pd.Series([None] * n)
         self.franchise = [franchise_key(t) for t in self.titles]
-        self.kind = np.array([k if isinstance(k, str) else "movie" for k in col("kind", "movie")], dtype=object)
         self.title_index = TitleIndex(
             [[d, t, o if isinstance(o, str) else None] for d, t, o in zip(self.titles, mv["clean_title"], orig)],
             self.year, self.pop_rank)
@@ -172,7 +185,7 @@ class Engine:
     # ------------------------------------------------------------------ cards
     def card(self, i: int, extra: dict | None = None) -> dict:
         row = self.movies.iloc[i]
-        tm = tmdb.lookup(row["tmdbId"])
+        tm = tmdb.lookup(self.tkey(i))
         d = {
             "id": int(row["movieId"]),
             "title": self.titles[i],
@@ -184,6 +197,7 @@ class Engine:
             "lang": self.lang[i] or None,
             "source": "tmdb" if self.cold[i] else "movielens",
             "release_date": self.release[i] or None,
+            "kind": self.kind[i],
             "poster": tm.get("poster"),
             "backdrop": tm.get("backdrop"),
         }
@@ -191,29 +205,37 @@ class Engine:
             d.update(extra)
         return d
 
+    def tkey(self, i: int) -> str | None:
+        """TMDB cache key: the movie id, or "tv<id>" for a series."""
+        if self.is_tv[i]:
+            return f"tv{self.tmdb_tv[i]}" if self.tmdb_tv[i] is not None else None
+        t = self.movies.iloc[i]["tmdbId"]
+        return None if pd.isna(t) else str(int(t))
+
+    def eligible_for(self, kind: str | None) -> np.ndarray:
+        return self.eligible_tv if kind == "tv" else (self.eligible | self.eligible_tv) if kind == "any" else self.eligible
+
     def in_theatres(self, i: int) -> bool:
         """Showing in Indian cinemas per the latest TMDB 'now playing' list, and released in the last 10 weeks."""
         if i not in self._now_playing or not self.released[i] or not self.release[i]:
             return False
         return self.release[i] >= (date.today() - timedelta(days=70)).isoformat()
 
-    def tmdb_id(self, movie_id: int) -> int | None:
+    def tmdb_id(self, movie_id: int) -> str | None:
+        """TMDB cache key for a catalogue id ("123" film, "tv123" series)."""
         i = self.cat.index.get(movie_id)
-        if i is None:
-            return None
-        t = self.movies.iloc[i]["tmdbId"]
-        return None if pd.isna(t) else int(t)
+        return None if i is None else self.tkey(i)
 
     def filmography(self, credits: list[dict]) -> list[dict]:
         """Map a person's TMDB credits onto catalogue films, newest first."""
         rows = []
         for c in credits:
-            i = self.by_tmdb.get(int(c["tmdb_id"]))
+            i = (self.by_tmdb_tv if c.get("kind") == "tv" else self.by_tmdb).get(int(c["tmdb_id"]))
             if i is not None:
                 roles = [r for r in dict.fromkeys(c["roles"]) if r]
                 rows.append((i, " · ".join(roles[:2])))
         rows.sort(key=lambda r: (-(self.year[r[0]] if self.year[r[0]] > 0 else 0), -self.pop_rank[r[0]]))
-        tmdb.ensure([self.movies.iloc[i]["tmdbId"] for i, _ in rows])
+        tmdb.ensure([self.tkey(i) for i, _ in rows])
         return [self.card(i, {"role": role}) for i, role in rows]
 
     def detail(self, movie_id: int) -> dict | None:
@@ -221,8 +243,8 @@ class Engine:
         if i is None:
             return None
         row = self.movies.iloc[i]
-        tmdb.ensure([row["tmdbId"]], block=True)
-        tm = tmdb.lookup(row["tmdbId"])
+        tmdb.ensure([self.tkey(i)], block=True)
+        tm = tmdb.lookup(self.tkey(i))
         d = self.card(i)
         d.update({
             "tags": [t for t in row["tags"] if not t.endswith(" cinema")][:12],
@@ -232,24 +254,30 @@ class Engine:
             "tagline": tm.get("tagline"),
             "imdbId": None if pd.isna(row["imdbId"]) else f"tt{int(row['imdbId']):07d}",
             "tmdbId": None if pd.isna(row["tmdbId"]) else int(row["tmdbId"]),
+            "tmdb_url": (f"https://www.themoviedb.org/tv/{self.tmdb_tv[i]}" if self.is_tv[i] else
+                         f"https://www.themoviedb.org/movie/{int(row['tmdbId'])}" if pd.notna(row["tmdbId"]) else None),
             "in_theatres": self.in_theatres(i),
             "distribution": self._distribution(movie_id),
             "similar": self._more_like_this(i, 12),
             "also_liked": [self.card(j, {"match": round(s, 3)})
                            for j, s in self.m["item_cf"].similar(i, 14)][:12],
         })
+        if self.is_tv[i]:
+            d.update({k: (None if pd.isna(row.get(k)) else (int(row[k]) if k != "status" else row[k]))
+                      for k in ("seasons", "episodes", "status")})
         return d
 
     def _more_like_this(self, i: int, n: int) -> list[dict]:
         """Content neighbours re-ranked by quality, so look-alike flops don't dominate."""
         S = self.m["content"].S
-        cands = [(j, s) for j, s in self.m["content"].similar(i, 40) if self.eligible[j]]
+        ok = self.eligible_tv if self.is_tv[i] else self.eligible   # series suggest series, films suggest films
+        cands = [(j, s) for j, s in self.m["content"].similar(i, 40) if ok[j]]
         if len(cands) < n:  # thin neighbourhood (new films): widen with a direct TF-IDF cosine
             X = self.m["content"].X
             sims = (X @ X[i].T).toarray().ravel()
             sims[i] = 0
             have = {j for j, _ in cands}
-            cands += [(int(j), float(sims[j])) for j in np.argsort(-sims)[:80] if self.eligible[j] and j not in have]
+            cands += [(int(j), float(sims[j])) for j in np.argsort(-sims)[:200] if ok[j] and j not in have]
         cands.sort(key=lambda js: -(js[1] * (self.quality[js[0]] / 5) ** 3 * np.log1p(self.votes[js[0]]) ** 0.5))
         top = cands[:n]
         return self._cards([j for j, _ in top], lambda j: {"match": round(float(S[i, j] or dict(top).get(j, 0)), 3)})
@@ -261,7 +289,7 @@ class Engine:
         return [int(x) for x in np.histogram(r, bins=[0, 2.5, 3.5, 4.5, 5.1])[0]]
 
     def _prefetch(self, idxs) -> None:
-        tmdb.ensure([self.movies.iloc[i]["tmdbId"] for i in idxs])
+        tmdb.ensure([self.tkey(i) for i in idxs])
 
     def _cards(self, idxs, extra=None) -> list[dict]:
         idxs = list(idxs)
@@ -269,8 +297,9 @@ class Engine:
         return [self.card(i, extra(i) if extra else None) for i in idxs]
 
     # ------------------------------------------------------------------ lists
-    def _top(self, scores: np.ndarray, n: int, offset: int = 0, mask=None) -> np.ndarray:
-        s = np.where(self.eligible if mask is None else mask & self.eligible, scores, -np.inf)
+    def _top(self, scores: np.ndarray, n: int, offset: int = 0, mask=None, pool=None) -> np.ndarray:
+        base = self.eligible if pool is None else pool
+        s = np.where(base if mask is None else mask & base, scores, -np.inf)
         order = np.argsort(-s)[offset: offset + n]
         return order[np.isfinite(s[order])]
 
@@ -308,11 +337,10 @@ class Engine:
         date), so new and non-English films compete fairly, and ties break on catalogue order so
         infinite scroll never repeats a film.
         """
-        mask = self._and(self.eligible, self._genre_mask(genre), self.lang == lang if lang else None,
+        mask = self._and(self.eligible_for(kind), self._genre_mask(genre), self.lang == lang if lang else None,
                          self.year >= year_from if year_from else None,
                          (self.year <= year_to) & (self.year > 0) if year_to else None,
-                         self.quality >= min_rating if min_rating else None,
-                         self.kind == kind if kind else None)
+                         self.quality >= min_rating if min_rating else None)
         if sort == "rating":   # needs real support behind the average
             mask = mask & ((self.count >= 25) | (self.cold & (self.tmdb_votes >= 80)))
         idx = np.flatnonzero(mask)
@@ -335,7 +363,7 @@ class Engine:
         if sort == "popular" and not lang:
             ranked = self._mix_languages(ranked, boost=prefer)
         page = ranked[offset: offset + n]
-        tmdb.ensure([self.movies.iloc[i]["tmdbId"] for i in page])
+        tmdb.ensure([self.tkey(int(i)) for i in page])
         return [self.card(int(i)) for i in page]
 
     def _mix_languages(self, ranked: np.ndarray, window: int = 10, cap: int = 5, boost=None) -> np.ndarray:
@@ -365,6 +393,14 @@ class Engine:
             recent.append(best)
         return np.array(out, dtype=int)
 
+    def series(self, n=20, offset=0, genre=None):
+        """Trending and popular-in-India series, then the best-known ones."""
+        hot = [i for i in dict.fromkeys(self.lists.get("tv_trending", [])) if self.eligible_tv[i]]
+        order = sorted(hot, key=lambda i: -self.pop_rank[i])     # what's on now, best-loved first
+        rest = np.flatnonzero(self.eligible_tv)
+        order += [int(i) for i in rest[np.argsort(-self.pop_rank[rest])] if int(i) not in set(order)]
+        return self._ordered([i for i in order if self.eligible_tv[i]], n, offset, genre)
+
     # TMDB-driven lists (now)
     def _ordered(self, idxs, n, offset, genre, released_only=True):
         gm = self._genre_mask(genre)
@@ -379,7 +415,7 @@ class Engine:
 
     def new_releases(self, n=20, offset=0, genre=None, lang=None):
         cutoff = (date.today() - timedelta(days=150)).isoformat()
-        mask = self._and(np.array([bool(d) and d >= cutoff for d in self.release]), self.released,
+        mask = self._and(np.array([bool(d) and d >= cutoff for d in self.release]), self.released, ~self.is_tv,
                          self.tmdb_votes >= 1, self._genre_mask(genre), self.lang == lang if lang else None)
         order = np.flatnonzero(mask)
         order = order[np.argsort(-self.popularity[order])]
@@ -414,7 +450,7 @@ class Engine:
         """Biggest films right now, one language at a time so the hero isn't all Hollywood."""
         pool = [i for i in dict.fromkeys(self.lists.get("now_playing", []) + self.lists.get("trending", [])
                                          + self.lists.get("recent", []))
-                if self.released[i] and self.tmdb_votes[i] >= 3 and tmdb.lookup(self.movies.iloc[i]["tmdbId"]).get("backdrop")]
+                if self.released[i] and self.tmdb_votes[i] >= 3 and tmdb.lookup(self.tkey(i)).get("backdrop")]
         if not pool:
             return []
         by_lang: dict[str, list[int]] = {}
@@ -483,7 +519,7 @@ class Engine:
     def recommend(self, ratings: dict[int, float], n: int = 20, alpha: float | None = None,
                   genres: list[str] | None = None, exclude: set[int] | None = None,
                   model: str = "hybrid", genre: str | None = None, languages: list[str] | None = None,
-                  lang: str | None = None, new_only: bool = False) -> dict:
+                  lang: str | None = None, new_only: bool = False, kind: str | None = None) -> dict:
         a = a_set = self.alpha if alpha is None else float(np.clip(alpha, 0, 1))
         idx, vals = self._vectors(ratings)
         seen = set(idx.tolist()) | {self.cat.index[m] for m in (exclude or set()) if m in self.cat.index}
@@ -536,7 +572,7 @@ class Engine:
             mask[list(seen)] = False
         mask = self._and(mask, self._genre_mask(genre), self.lang == lang if lang else None,
                          self.is_new if new_only else None)
-        top = self._diverse(self._top(final, n * 4, mask=mask), n)
+        top = self._diverse(self._top(final, n * 4, mask=mask, pool=self.eligible_for(kind)), n)
 
         liked = idx[vals >= 3.5] if len(idx) else idx
 

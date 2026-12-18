@@ -45,10 +45,17 @@ def enabled() -> bool:
 
 
 def _key(tmdb_id) -> str | None:
+    """Cache key: "123" for a movie, "tv123" for a series (TMDB's TV ids are a separate namespace)."""
+    if isinstance(tmdb_id, str) and tmdb_id.startswith("tv"):
+        return f"tv{int(tmdb_id[2:])}" if tmdb_id[2:].isdigit() else None
     try:
         return str(int(tmdb_id))
     except (TypeError, ValueError):
         return None
+
+
+def _path(k: str) -> str:
+    return f"/tv/{k[2:]}" if k.startswith("tv") else f"/movie/{k}"
 
 
 def lookup(tmdb_id) -> dict:
@@ -73,7 +80,7 @@ def fetch_one(tmdb_id: str, session: requests.Session | None = None) -> dict | N
     else:
         params["api_key"] = os.environ["TMDB_API_KEY"]
     try:
-        r = s.get(f"{API}/movie/{tmdb_id}", params=params, headers=headers, timeout=6)
+        r = s.get(f"{API}{_path(_key(tmdb_id))}", params=params, headers=headers, timeout=6)
     except requests.RequestException:
         return None
     if r.status_code == 404:
@@ -81,6 +88,8 @@ def fetch_one(tmdb_id: str, session: requests.Session | None = None) -> dict | N
     if not r.ok:
         return None
     j = r.json()
+    if j.get("runtime") is None and j.get("episode_run_time"):
+        j["runtime"] = j["episode_run_time"][0]
     return {k: j.get(k) for k in ("poster_path", "backdrop_path", "overview", "runtime", "tagline")}
 
 
@@ -132,7 +141,7 @@ def ensure(ids, block: bool = False) -> None:
 
 EXTRAS_PATH = CACHE_PATH.with_name("tmdb_extras.json")
 EXTRAS_TTL = 7 * 24 * 3600
-EXTRAS_VERSION = 2  # bump when the stored shape changes
+EXTRAS_VERSION = 3  # bump when the stored shape changes
 REGION = os.getenv("WATCH_REGION", "IN")
 _extras: dict[str, dict] = {}
 _extras_lock = threading.Lock()
@@ -155,6 +164,9 @@ def _shape_extras(j: dict) -> dict:
     cast = [{"id": c.get("id"), "name": c["name"], "character": c.get("character") or None, "photo": _img(c.get("profile_path"), "w185")}
             for c in sorted(credits.get("cast", []), key=lambda c: c.get("order", 99))[:16]]
     crew, seen = [], set()
+    for c in (j.get("created_by") or [])[:2]:     # series
+        seen.add(c["name"])
+        crew.append({"id": c.get("id"), "name": c["name"], "job": "Creator"})
     for job in _CREW_JOBS:
         for c in [c for c in credits.get("crew", []) if c.get("job") == job][:2]:
             if c["name"] not in seen and len(crew) < 6:
@@ -186,7 +198,7 @@ def extras(tmdb_id) -> dict | None:
     k = _key(tmdb_id)
     if not k:
         return None
-    return _cached_fetch(k, f"/movie/{k}", {"append_to_response": "credits,videos,watch/providers",
+    return _cached_fetch(k, _path(k), {"append_to_response": "credits,videos,watch/providers",
                                             "include_video_language": "en,hi,kn,te,ta,ml,ja,ko,fr,es,null"},
                          _shape_extras)
 
@@ -224,13 +236,14 @@ def _cached_fetch(key: str, path: str, params: dict, shape) -> dict | None:
 
 
 def _shape_person(j: dict) -> dict:
-    mc = j.get("movie_credits") or {}
-    credits: dict[int, dict] = {}
-    for c in mc.get("cast", []):
-        credits.setdefault(c["id"], {"tmdb_id": c["id"], "roles": []})["roles"].append(c.get("character") or "Actor")
-    for c in mc.get("crew", []):
-        job = {"Original Music Composer": "Music", "Director of Photography": "Cinematography"}.get(c.get("job"), c.get("job"))
-        credits.setdefault(c["id"], {"tmdb_id": c["id"], "roles": []})["roles"].append(job)
+    credits: dict[tuple, dict] = {}
+    for kind, block in (("movie", j.get("movie_credits") or {}), ("tv", j.get("tv_credits") or {})):
+        for c in block.get("cast", []):
+            credits.setdefault((kind, c["id"]), {"tmdb_id": c["id"], "kind": kind, "roles": []})["roles"].append(
+                c.get("character") or "Actor")
+        for c in block.get("crew", []):
+            job = {"Original Music Composer": "Music", "Director of Photography": "Cinematography"}.get(c.get("job"), c.get("job"))
+            credits.setdefault((kind, c["id"]), {"tmdb_id": c["id"], "kind": kind, "roles": []})["roles"].append(job)
     return {
         "id": j.get("id"), "name": j.get("name"), "photo": _img(j.get("profile_path"), "h632"),
         "bio": re.sub(r"\*\*|__", "", (j.get("biography") or "")).strip() or None, "known_for": j.get("known_for_department"),
@@ -241,7 +254,7 @@ def _shape_person(j: dict) -> dict:
 
 def person(person_id: int) -> dict | None:
     """A cast or crew member's profile and full film credits (TMDB ids)."""
-    return _cached_fetch(f"p{int(person_id)}", f"/person/{int(person_id)}", {"append_to_response": "movie_credits"},
+    return _cached_fetch(f"p{int(person_id)}", f"/person/{int(person_id)}", {"append_to_response": "movie_credits,tv_credits"},
                          _shape_person)
 
 

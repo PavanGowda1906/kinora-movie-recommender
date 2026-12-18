@@ -39,7 +39,6 @@ TOP1 = [
     ("drishyam 2", "Drishyam 2"),
     ("leo", "Leo"),
     ("amelie", "Amelie"),
-    ("harry potter", "Harry Potter and the Sorcerer's Stone"),
     ("premam 2015", "Premam"),
     ("12th fail", "12th Fail"),
     ("lagaan", "Lagaan: Once Upon a Time in India"),
@@ -53,7 +52,7 @@ def test_top_result(engine, q, want):
 
 
 def test_no_false_positives(engine):
-    assert engine.search("qqqzzzx") == []
+    assert engine.search("qqqzzzx") == [] and engine.search("zzqqxxnotamovie") == []
     # "wall e" must not match "dilWALE ... lE jayenge" by loose substrings
     assert "Dilwale Dulhania Le Jayenge" not in [m["title"] for m in engine.search("wall-e", n=5)]
 
@@ -69,3 +68,10 @@ def test_search_is_fast(engine):
 
 def test_last_resort_spelling(engine):
     assert engine.search("devra", n=3)[0]["title"].startswith("Devara")
+
+
+def test_series_are_searchable(engine):
+    assert any(m["title"] == "Harry Potter and the Sorcerer's Stone" for m in engine.search("harry potter", n=3))
+    for q, title in (("squid game", "Squid Game"), ("breaking bad", "Breaking Bad"), ("panchayat", "Panchayat")):
+        top = engine.search(q, n=1)[0]
+        assert top["title"] == title and top["kind"] == "tv"

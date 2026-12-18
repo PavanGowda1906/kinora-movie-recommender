@@ -70,11 +70,17 @@ cd backend && .venv/bin/python -m scripts.fetch_tmdb        # add --all for the 
 
 ### Two-layer catalogue
 
-MovieLens is the training data the project requires, but it ends in 2018 and is almost entirely Hollywood. The served catalogue adds a **TMDB snapshot** (`backend/catalog/fresh.json`, about 2,000 films):
+MovieLens is the training data the project requires, but it ends in 2018 and is almost entirely Hollywood. The served catalogue adds a **TMDB snapshot** (`backend/catalog/fresh.json`, about 3,900 films and 900 series):
 - current trending titles and what's in Indian cinemas now
 - upcoming releases
 - recent global hits
 - popular and most-voted Hindi, Kannada, Telugu, Tamil and Malayalam films
+- each language's best-known and recently popular films for Korean, Japanese, Spanish, French, Chinese, Italian, German, Portuguese, Turkish, Thai, Russian, Marathi, Bengali and Punjabi
+- **series**: trending shows, what's popular on Indian streaming, and each of 14 languages' best-known and recent shows (talk, news, reality and soap genres skipped)
+
+Series are content-only items, like the new films: they have no MovieLens ratings, sit outside the evaluation, and are placed by TF-IDF on their genres, keywords, language and a "tv series" tag. TMDB numbers TV shows separately from films, so series carry their own id range (20,000,000 + TMDB TV id) and cache keys (`tv<id>`). They appear only where asked for: search, the Series page, the home rail, For You's *Series* chip and person pages. Every film list and the default recommendations stay films-only.
+
+MovieLens has no language field, so `catalog/ml_languages.json` (from `python -m scripts.fetch_languages`) gives each MovieLens film its original language for serving. Training does not use it.
 
 The snapshot is committed, so a fresh clone works without a TMDB key.
 
@@ -120,17 +126,25 @@ Re-train any time with `cd backend && .venv/bin/python -m scripts.train`, which 
 - **Movie page**: parallax backdrop, a 4-step verdict scale (Pass, Decent, Loved it, Masterpiece) with a fine-tune slider and a written take, an animated community verdict split, *More like this* (content) and *Fans also loved* (collaborative).
 - **For You**: hybrid picks with an **α slider**, a model switcher (Hybrid, Content, Item CF, User CF, SVD), filters (new releases, a language) and a per-pick reason and match score.
 - **Onboarding**: pick languages and genres, then rate 5 movies to warm up the cold start.
-- **Search**: forgiving of spelling ("kgf" finds K.G.F, "baahubali" finds Bāhubali).
-- **Watchlist, Profile** (taste DNA, verdict split, Google sign-in), **Search** (instant), **Genres** (infinite scroll), **Model Lab**.
+- **Search** (`app/search.py`): exact, prefix, word-prefix, initials (`lotr`, `ddlj`), number words and roman numerals (`three idiots`, `toy story iii`), a year in the query (`premam 2015`) and trigram matching for typos (`intersteller`). Results rank by match quality, then popularity. Actors and directors come from TMDB. 40 real queries are pinned in `tests/test_search.py`.
+- **Browse**: sort (popular, top rated, newest, trending, oldest, A–Z) and filter (type, language, genre, era, minimum rating) over the whole catalogue. Genre pages mix languages (no language takes more than half of each ten slots) and lift your own languages.
+- **Series**: a home rail, a Series page with the same filters, season/episode/status on the detail page, cast, creators, trailer and where to stream.
+- **Booking**: films in Indian cinemas now link to BookMyShow's showtimes for your city (`NEXT_PUBLIC_BMS_CITY`, default `bengaluru`). BookMyShow has no public per-film links, so the city page opens.
+- **Watchlist, Profile** (taste DNA, verdict split, Google sign-in), **Model Lab**.
+
+**Serving re-rank** (`app/engine.py`, on top of the evaluated hybrid):
+- When a user's ratings are mostly of new films that collaborative filtering has no data for, the default α moves toward content in proportion (`alpha_effective`). A slider value is always used as given.
+- Language preference comes from the share of liked films per language. Picked languages rank a full point above inferred ones, and languages absent from a clear profile drift down.
+- A list holds at most two films from one series (no wall of sequels).
 
 Mobile is the primary target: bottom tab bar, safe-area insets, a bottom-sheet rating dialog, snap-scrolling rails, a top bar that hides on scroll, and `prefers-reduced-motion` support. On desktop the layout switches to top navigation with hover states.
 
 ## API
 
-`GET /api/health · /api/home · /api/lists/{popular|top_rated|trending|hidden_gems|new_releases|lang_hi|lang_kn|lang_te|lang_ta|lang_ml}?genre=&offset= · /api/languages · /api/search?q= · /api/movies/:id · /api/movies/:id/extras · /api/people/:id · /api/people/search?q= · /api/genres · /api/upcoming · /api/metrics · /api/onboarding`
+`GET /api/health · /api/home · /api/lists/{popular|top_rated|trending|hidden_gems|new_releases|series|lang_xx}?genre=&offset= · /api/browse?sort=&genre=&lang=&kind=tv&year_from=&year_to=&min_rating=&prefer=&offset= · /api/filters · /api/languages · /api/search?q= · /api/movies/:id · /api/movies/:id/extras · /api/people/:id · /api/people/search?q= · /api/genres · /api/upcoming · /api/metrics · /api/onboarding`
 
 Authenticated with `Authorization: Bearer <Firebase ID token>` or `X-Guest-Id: <uuid>`:
-`GET|PATCH /api/me · POST /api/auth/merge · GET /api/me/ratings · PUT|DELETE /api/ratings/:id · GET /api/watchlist · PUT|DELETE /api/watchlist/:id · GET /api/recommendations?alpha=&model=&genre=&lang=&new=&n=`
+`GET|PATCH /api/me · POST /api/auth/merge · GET /api/me/ratings · PUT|DELETE /api/ratings/:id · GET /api/watchlist · PUT|DELETE /api/watchlist/:id · GET /api/recommendations?alpha=&model=&genre=&lang=&new=&kind=tv&n=`
 
 ## Tests
 

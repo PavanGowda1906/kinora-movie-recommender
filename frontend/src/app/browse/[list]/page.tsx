@@ -19,6 +19,13 @@ const LANG: Record<string, string> = {
 
 export default async function BrowsePage({ params }: { params: Promise<{ list: string }> }) {
   const { list } = await params;
+  if (list === "series") {
+    return (
+      <Suspense>
+        <BrowseView title="Series" subtitle="Shows from around the world. Sort and filter below." fixed={{ kind: "tv" }} />
+      </Suspense>
+    );
+  }
   if (list === "all") {
     return (
       <Suspense>

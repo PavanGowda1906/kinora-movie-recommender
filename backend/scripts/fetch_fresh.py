@@ -148,10 +148,80 @@ def main(out_path: Path = FRESH_PATH):
     out_path.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     tmp = out_path.with_suffix(".tmp")
-    tmp.write_text(json.dumps({"fetched": stamp, "lists": lists, "movies": out},
+    shows = fetch_shows(lists, today)
+    have = {row["id"] for row in shows}
+    for snap in (LIVE_FRESH_PATH, FRESH_PATH):   # additive, like films
+        for row in (load_fresh(snap) or {}).get("shows", []):
+            if row.get("id") not in have:
+                have.add(row["id"])
+                shows.append(row)
+    tmp.write_text(json.dumps({"fetched": stamp, "lists": lists, "movies": out, "shows": shows},
                               ensure_ascii=False, separators=(",", ":")))
     tmp.replace(out_path)
-    print(f"Saved {len(out)} films → {out_path}")
+    print(f"Saved {len(out)} films and {len(shows)} series → {out_path}")
+
+
+# TMDB TV genres that are not drama/fiction series; shows with only these are skipped
+SKIP_TV_GENRES = {10763, 10764, 10766, 10767}   # News, Reality, Soap, Talk
+TV_LANGS = ("en", "ko", "ja", "es", "hi", "ta", "te", "ml", "kn", "tr", "de", "fr", "zh", "pt")
+
+
+def fetch_shows(lists: dict, today: date) -> list[dict]:
+    """Series: trending, popular in India, and each language's best-known and recent shows."""
+    shows: dict[int, dict] = {}
+
+    def add(rows, key):
+        ids = []
+        for m in rows:
+            g = set(m.get("genre_ids", []))
+            if m.get("adult") or not m.get("first_air_date") or not m.get("poster_path") or (g and g <= SKIP_TV_GENRES):
+                continue
+            shows.setdefault(m["id"], m)
+            ids.append(m["id"])
+        lists[key] = list(dict.fromkeys(lists.get(key, []) + ids))
+
+    disc = "/discover/tv"
+    print("Fetching series…")
+    add(pages("/trending/tv/week", 4), "tv_trending")
+    add(pages(disc, 3, sort_by="popularity.desc", watch_region="IN", with_watch_monetization_types="flatrate",
+              **{"vote_count.gte": 50}), "tv_trending")
+    for lang in TV_LANGS:
+        common = {"with_original_language": lang, "first_air_date.lte": today.isoformat(),
+                  "without_genres": ",".join(map(str, SKIP_TV_GENRES))}
+        add(pages(disc, 4 if lang == "en" else 2, sort_by="vote_count.desc", **common), f"tv_lang_{lang}")
+        add(pages(disc, 2, sort_by="popularity.desc", **common,
+                  **{"first_air_date.gte": "2018-01-01", "vote_count.gte": 20}), f"tv_lang_{lang}")
+    print(f"  {len(shows)} series; fetching details…")
+
+    def details(sid):
+        try:
+            j = get(f"/tv/{sid}", append_to_response="keywords,external_ids")
+        except Exception:   # a single failed show should not sink the refresh
+            return sid, {}
+        runtimes = j.get("episode_run_time") or []
+        return sid, {
+            "keywords": [k["name"] for k in j.get("keywords", {}).get("results", [])][:20],
+            "tagline": j.get("tagline"), "seasons": j.get("number_of_seasons"),
+            "episodes": j.get("number_of_episodes"), "status": j.get("status"),
+            "last_air_date": j.get("last_air_date"), "runtime": runtimes[0] if runtimes else None,
+            "imdb_id": (j.get("external_ids") or {}).get("imdb_id"),
+            "networks": [n["name"] for n in j.get("networks", [])][:3],
+        }
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for sid, d in pool.map(details, list(shows)):
+            shows[sid].update(d)
+
+    genre_names = {g["id"]: g["name"] for g in get("/genre/tv/list")["genres"]}
+    keep = ("id", "name", "original_name", "original_language", "first_air_date", "overview", "poster_path",
+            "backdrop_path", "vote_average", "vote_count", "popularity", "keywords", "tagline", "seasons",
+            "episodes", "status", "last_air_date", "runtime", "imdb_id", "networks")
+    out = []
+    for m in shows.values():
+        row = {k: m.get(k) for k in keep}
+        row["genres"] = [genre_names[g] for g in m.get("genre_ids", []) if g in genre_names and g not in SKIP_TV_GENRES]
+        out.append(row)
+    return out
 
 
 if __name__ == "__main__":

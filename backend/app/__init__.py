@@ -17,7 +17,7 @@ from .engine import Engine  # noqa: E402
 from .refresher import EngineRef, Refresher  # noqa: E402
 
 UPCOMING_PATH = Path(__file__).resolve().parent.parent / "data" / "upcoming.json"
-LISTS = ("popular", "top_rated", "trending", "hidden_gems", "new_releases")
+LISTS = ("popular", "top_rated", "trending", "hidden_gems", "new_releases", "series")
 
 
 def _int(name, default, lo=1, hi=60):
@@ -111,6 +111,7 @@ def create_app(engine: Engine | None = None) -> Flask:
             "top_rated": eng.top_rated(n=16),
             "popular": eng.popular(n=16),
             "hidden_gems": eng.hidden_gems(n=16),
+            "series": eng.series(n=16),
             "fetched": eng.fetched,
         }
 
@@ -289,6 +290,7 @@ def create_app(engine: Engine | None = None) -> Flask:
         return eng.recommend(ratings, n=_int("n", 24), alpha=alpha, genres=g.user["genres"],
                              exclude=exclude, model=model, genre=request.args.get("genre"),
                              languages=g.user.get("languages"), lang=request.args.get("lang") or None,
-                             new_only=bool(request.args.get("new")))
+                             new_only=bool(request.args.get("new")),
+                             kind="tv" if request.args.get("kind") == "tv" else None)
 
     return app

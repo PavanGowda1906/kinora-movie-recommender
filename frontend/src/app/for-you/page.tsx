@@ -31,9 +31,9 @@ export default function ForYouPage() {
 
   const [filter, setFilter] = useState("all");
   const { data: langData } = useSWR<{ languages: Language[] }>("/languages");
-  const filters = [{ key: "all", label: "Everything" }, { key: "new", label: "New releases" },
+  const filters = [{ key: "all", label: "Movies" }, { key: "tv", label: "Series" }, { key: "new", label: "New releases" },
     ...(langData?.languages ?? []).map((l) => ({ key: l.code, label: l.name }))];
-  const filterQ = filter === "all" ? "" : filter === "new" ? "&new=1" : `&lang=${filter}`;
+  const filterQ = filter === "all" ? "" : filter === "new" ? "&new=1" : filter === "tv" ? "&kind=tv" : `&lang=${filter}`;
   const key = `/recommendations?n=30&model=${model}${debounced != null ? `&alpha=${debounced}` : ""}${filterQ}`;
   const { data, isLoading } = useSWR<Recs>(key);
   const a = alpha ?? data?.alpha_effective ?? data?.alpha ?? 0.4;

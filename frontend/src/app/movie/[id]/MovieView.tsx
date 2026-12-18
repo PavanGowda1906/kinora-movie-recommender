@@ -162,10 +162,21 @@ export function MovieView({ id }: { id: number }) {
             )}
             <div className="mt-3 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-white/75">
               {m.year && <span>{m.year}</span>}
+              {m.kind === "tv" && m.seasons && (
+                <span>
+                  {m.seasons} season{m.seasons > 1 ? "s" : ""}
+                  {m.episodes ? ` · ${m.episodes} episodes` : ""}
+                </span>
+              )}
               {m.runtime && (
                 <span className="flex items-center gap-1">
-                  <Clock className="h-3.5 w-3.5" /> {Math.floor(m.runtime / 60)}
-                  h {m.runtime % 60}m
+                  <Clock className="h-3.5 w-3.5" />{" "}
+                  {m.kind === "tv" ? `${m.runtime}m / episode` : `${Math.floor(m.runtime / 60)}h ${m.runtime % 60}m`}
+                </span>
+              )}
+              {m.kind === "tv" && m.status && (
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${m.status === "Returning Series" ? "bg-emerald-500/20 text-emerald-300" : "bg-white/10 text-white/70"}`}>
+                  {m.status === "Returning Series" ? "Ongoing" : m.status}
                 </span>
               )}
               {m.votes > 0 && (
@@ -211,7 +222,7 @@ export function MovieView({ id }: { id: number }) {
               </>
             ) : (
               <>
-                <Star className="h-4 w-4" /> Rate this movie
+                <Star className="h-4 w-4" /> Rate this {m.kind === "tv" ? "series" : "movie"}
               </>
             )}
           </button>
@@ -272,9 +283,9 @@ export function MovieView({ id }: { id: number }) {
                   IMDb <ExternalLink className="h-3 w-3" />
                 </a>
               )}
-              {m.tmdbId && (
+              {(m.tmdb_url ?? m.tmdbId) && (
                 <a
-                  href={`https://www.themoviedb.org/movie/${m.tmdbId}`}
+                  href={m.tmdb_url ?? `https://www.themoviedb.org/movie/${m.tmdbId}`}
                   target="_blank"
                   rel="noreferrer"
                   className="flex items-center gap-1 hover:text-white"

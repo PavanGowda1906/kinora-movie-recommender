@@ -47,6 +47,9 @@ export function MovieCard({ movie, size = "md", index = 0, showMeta = true, badg
               {v.emoji} {v.label}
             </div>
           )}
+          {movie.kind === "tv" && (
+            <div className="absolute bottom-2 left-2 rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-[0.12em] text-white backdrop-blur">Series</div>
+          )}
           {badge}
         </motion.div>
         {showMeta && (
