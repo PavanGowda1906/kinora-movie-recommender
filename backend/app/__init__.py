@@ -87,8 +87,9 @@ def create_app(engine: Engine | None = None) -> Flask:
     @app.get("/api/filters")
     def filters():
         years = eng.year[eng.eligible & (eng.year > 0)]
+        langs = eng.all_languages if request.args.get("kind") != "tv" else eng.languages_for(eng.eligible_tv, 5)
         return {"genres": [g for g, k in sorted(eng.genre_counts.items(), key=lambda kv: -kv[1]) if k >= 20],
-                "languages": eng.all_languages, "sorts": list(eng.SORTS),
+                "languages": langs, "sorts": list(eng.SORTS),
                 "years": [int(years.min()), int(years.max())]}
 
     @app.get("/api/lists/<name>")

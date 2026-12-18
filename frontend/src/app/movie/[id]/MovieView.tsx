@@ -75,7 +75,7 @@ export function MovieView({ id }: { id: number }) {
   const kind = m.genres.slice(0, 2).join(" and ").toLowerCase() || "feature";
   const overview =
     m.overview ??
-    `${/^[aeiou]/.test(kind) ? "An" : "A"} ${kind} film${m.year ? ` from ${m.year}` : ""}${
+    `${/^[aeiou]/.test(kind) ? "An" : "A"} ${kind} ${m.kind === "tv" ? "series" : "film"}${m.year ? ` from ${m.year}` : ""}${
       m.tags.length
         ? `, remembered for being ${m.tags.slice(0, 3).join(", ")}`
         : ""
@@ -335,7 +335,7 @@ export function MovieView({ id }: { id: number }) {
                 <p className="mt-4 text-xs leading-relaxed text-fog">
                   {upcoming
                     ? "Not released yet. Add it to your watchlist and rate it once you've seen it."
-                    : `${m.votes.toLocaleString()} votes on TMDB. This film is newer than the MovieLens data, so the AI places it by what it's about (content-based) until Kinora users rate it.`}
+                    : `${m.votes.toLocaleString()} votes on TMDB. ${m.kind === "tv" ? "Series aren't" : "This film isn't"} in the MovieLens data, so the AI places ${m.kind === "tv" ? "them" : "it"} by what ${m.kind === "tv" ? "they're" : "it's"} about (content-based) until Kinora users rate ${m.kind === "tv" ? "them" : "it"}.`}
                 </p>
               )}
               {hasBreakdown && (

@@ -44,7 +44,8 @@ export function BrowseView({ title, subtitle, fixed = {} }: { title: string; sub
   const params = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const { data: filters } = useSWR<Filters>("/filters", { revalidateOnFocus: false });
+  const kindParam = fixed.kind ?? params.get("kind") ?? "";
+  const { data: filters } = useSWR<Filters>(kindParam === "tv" ? "/filters?kind=tv" : "/filters", { revalidateOnFocus: false });
   const { data: me } = useMe();
 
   const sort = params.get("sort") ?? "popular";
@@ -59,7 +60,8 @@ export function BrowseView({ title, subtitle, fixed = {} }: { title: string; sub
     const next = new URLSearchParams(params.toString());
     if (v) next.set(k, v);
     else next.delete(k);
-    router.replace(`${pathname}${next.size ? `?${next}` : ""}`, { scroll: false });
+    const qs = next.toString(); // URLSearchParams.size is missing before Safari 17
+    router.replace(`${pathname}${qs ? `?${qs}` : ""}`, { scroll: false });
   };
   const active = [!fixed.lang && lang, !fixed.genre && genre, era.key, rating, !fixed.kind && kind].filter(Boolean).length;
 

@@ -178,9 +178,7 @@ class Engine:
         self.genre_counts = {g: int(sum(g in gs for gs in self.genres_of)) for g in all_genres}
         present = set(self.lang) - {""}
         self.languages = [{"code": c, "name": LANGUAGES[c]} for c in INDIAN + ("en",) if c in present]
-        counts = pd.Series(self.lang[self.eligible & (self.lang != "")]).value_counts()
-        self.all_languages = [{"code": c, "name": LANG_NAMES[c], "count": int(k)}
-                              for c, k in counts.items() if c in LANG_NAMES and k >= 10]
+        self.all_languages = self.languages_for(self.eligible, 10)
 
     # ------------------------------------------------------------------ cards
     def card(self, i: int, extra: dict | None = None) -> dict:
@@ -204,6 +202,11 @@ class Engine:
         if extra:
             d.update(extra)
         return d
+
+    def languages_for(self, mask: np.ndarray, min_count: int) -> list[dict]:
+        counts = pd.Series(self.lang[mask & (self.lang != "")]).value_counts()
+        return [{"code": c, "name": LANG_NAMES[c], "count": int(k)}
+                for c, k in counts.items() if c in LANG_NAMES and k >= min_count]
 
     def tkey(self, i: int) -> str | None:
         """TMDB cache key: the movie id, or "tv<id>" for a series."""
