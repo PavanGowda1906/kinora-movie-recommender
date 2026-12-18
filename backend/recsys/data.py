@@ -15,7 +15,9 @@ LIVE_FRESH_PATH = Path(__file__).resolve().parent.parent / "data" / "fresh.json"
 ML_END = "2018-09-01"          # last MovieLens rating; TMDB fills in everything after
 FRESH_OFFSET = 10_000_000      # catalogue id = FRESH_OFFSET + TMDB id, never collides with MovieLens ids
 LANGUAGES = {"en": "English", "hi": "Hindi", "kn": "Kannada", "te": "Telugu", "ta": "Tamil", "ml": "Malayalam",
-             "ko": "Korean", "ja": "Japanese", "es": "Spanish", "fr": "French", "zh": "Chinese"}
+             "ko": "Korean", "ja": "Japanese", "es": "Spanish", "fr": "French", "zh": "Chinese",
+             "it": "Italian", "de": "German", "pt": "Portuguese", "tr": "Turkish", "th": "Thai", "ru": "Russian",
+             "mr": "Marathi", "bn": "Bengali", "pa": "Punjabi"}
 TMDB_GENRES = {"Science Fiction": "Sci-Fi", "Family": "Children", "Music": "Musical", "History": "Drama",
                "TV Movie": None}
 

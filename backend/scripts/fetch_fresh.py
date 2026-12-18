@@ -30,6 +30,8 @@ from app import tmdb  # noqa: E402
 from recsys.data import FRESH_PATH, LIVE_FRESH_PATH, ML_END, load_fresh  # noqa: E402
 
 INDIAN = ("hi", "kn", "te", "ta", "ml")
+# World cinema and more Indian languages: the best-known films plus what's popular lately
+WORLD = ("ko", "ja", "es", "fr", "zh", "it", "de", "pt", "tr", "th", "ru", "mr", "bn", "pa")
 S = requests.Session()
 
 
@@ -94,6 +96,11 @@ def main(out_path: Path = FRESH_PATH):
         add(pages(disc, 8, sort_by="vote_count.desc", **common), f"lang_{lang}")   # the classics everyone knows
         add(pages(disc, 2, sort_by="popularity.desc", with_original_language=lang,
                   **{"primary_release_date.gte": (today + timedelta(days=1)).isoformat()}), "upcoming")
+    for lang in WORLD:
+        common = {"with_original_language": lang, "primary_release_date.lte": today.isoformat()}
+        add(pages(disc, 5, sort_by="vote_count.desc", **common), f"lang_{lang}")
+        add(pages(disc, 3, sort_by="popularity.desc", **common, **{"primary_release_date.gte": "2015-01-01",
+                                                                   "vote_count.gte": 30}), f"lang_{lang}")
     add(pages(disc, 3, sort_by="popularity.desc", region="IN", with_release_type="2|3",
               **{"release_date.gte": (today + timedelta(days=1)).isoformat()}), "upcoming")
     print(f"  {len(movies)} films; fetching keywords and release dates…")
