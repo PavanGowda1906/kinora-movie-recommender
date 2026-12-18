@@ -22,7 +22,7 @@ from recsys.models import AFFINITY_WEIGHT, neighbourhood_affinity
 from recsys.pipeline import ARTIFACT_DIR
 
 from . import tmdb
-from .search import TitleIndex
+from .search import TitleIndex, normalize
 
 MIN_RATINGS_FOR_RECS = 8   # keep obscure, barely-rated MovieLens titles out of top-N lists
 MIN_TMDB_VOTES = 5         # same idea for TMDB-only films
@@ -31,6 +31,22 @@ TMDB_PRIOR, TMDB_MEAN = 25, 3.2
 INDIAN = ("hi", "kn", "te", "ta", "ml")
 LANG_BOOST = 0.3           # ranking bonus for a language the user picked (or mostly rates)
 FRESH_YEARS = 3            # "new" = released in the last three years
+FRANCHISE_CAP = 2          # at most this many films of one series in a recommendation list
+ML_LANGUAGES = Path(__file__).resolve().parent.parent / "catalog" / "ml_languages.json"
+
+
+def franchise_key(title: str) -> str:
+    """'Toy Story 3' / 'K.G.F: Chapter 2' / 'The Godfather: Part II' -> one key per series."""
+    toks = normalize(re.split(r":| - ", title)[0])
+    if len(toks) > 1 and toks[0] in ("the", "a", "an"):
+        toks = toks[1:]
+    while len(toks) > 1 and (toks[-1].isdigit() or toks[-1] in ("part", "chapter", "vol", "volume")):
+        toks = toks[:-1]
+    return " ".join(toks)
+
+
+def lang_name(code: str | None) -> str | None:
+    return LANGUAGES.get(code) if code else None
 
 
 _ARTICLES = ("The", "A", "An", "Les", "La", "Le", "Il", "Das", "Die", "Der", "El", "L'")
@@ -85,6 +101,11 @@ class Engine:
         # ---- TMDB layer
         col = lambda c, d: mv[c].to_numpy() if c in mv else np.full(n, d)  # noqa: E731
         self.lang = np.array([x if isinstance(x, str) else "" for x in col("lang", "")], dtype=object)
+        if ML_LANGUAGES.exists():   # MovieLens has no language field; backfilled from TMDB (serving only)
+            ml_lang = json.loads(ML_LANGUAGES.read_text())
+            for i, t in enumerate(mv["tmdbId"]):
+                if not self.lang[i] and pd.notna(t):
+                    self.lang[i] = ml_lang.get(str(int(t)), "")
         self.tmdb_rating = np.nan_to_num(col("tmdb_rating", np.nan).astype(float))
         self.tmdb_votes = np.nan_to_num(col("tmdb_votes", np.nan).astype(float))
         self.popularity = np.nan_to_num(col("popularity", np.nan).astype(float))
@@ -120,6 +141,7 @@ class Engine:
         self.genres_of = mv["genres"].tolist()
         self.titles = [display_title(t) if not c else t for t, c in zip(mv["clean_title"], self.cold)]
         orig = mv["original_title"] if "original_title" in mv else pd.Series([None] * n)
+        self.franchise = [franchise_key(t) for t in self.titles]
         self.title_index = TitleIndex(
             [[d, t, o if isinstance(o, str) else None] for d, t, o in zip(self.titles, mv["clean_title"], orig)],
             self.year, self.pop_rank)
@@ -332,14 +354,18 @@ class Engine:
         return np.asarray(X @ prof).ravel()
 
     def _language_preference(self, idx, vals, picked) -> np.ndarray:
-        """0..1 per film: 1 for languages the user picked, else the share of their liked films in that language."""
-        pref = {c: 1.0 for c in picked or []}
+        """Per film: the share of the user's liked films in its language (0..1); languages the user
+        picked sit a full point above the strongest inferred one; languages absent from a clear profile
+        (3+ liked films, or any picked) get -0.5."""
         liked = idx[vals >= 3.5] if len(idx) else idx
         langs = [self.lang[i] for i in liked if self.lang[i]]
-        if len(liked):
-            for c in set(langs) - {"en"}:
-                pref[c] = max(pref.get(c, 0), langs.count(c) / len(liked))
+        pref = {c: langs.count(c) / len(liked) for c in set(langs)} if len(liked) else {}
+        top = max(pref.values(), default=0.0)
+        for c in picked or []:
+            pref[c] = 1.0 + top                          # an explicit choice outweighs inferred taste
         out = np.zeros(self.cat.n_items)
+        if len(liked) >= 3 or picked:
+            out[self.lang != ""] = -0.5
         for c, w in pref.items():
             out[self.lang == c] = w
         return out
@@ -364,7 +390,7 @@ class Engine:
                   genres: list[str] | None = None, exclude: set[int] | None = None,
                   model: str = "hybrid", genre: str | None = None, languages: list[str] | None = None,
                   lang: str | None = None, new_only: bool = False) -> dict:
-        a = self.alpha if alpha is None else float(np.clip(alpha, 0, 1))
+        a = a_set = self.alpha if alpha is None else float(np.clip(alpha, 0, 1))
         idx, vals = self._vectors(ratings)
         seen = set(idx.tolist()) | {self.cat.index[m] for m in (exclude or set()) if m in self.cat.index}
         lang_bonus = self._language_preference(idx, vals, languages)
@@ -387,9 +413,21 @@ class Engine:
                 final = collab if model == self.collab_name else np.clip(
                     self.m[model].predict(idx, vals) + self.prior_bias, 0.5, 5)
             else:
+                # Collaborative filtering only knows films with MovieLens ratings. When a user has rated
+                # mostly new / Indian films it has nothing to go on and falls back to old crowd-pleasers,
+                # so its weight shrinks with the share of the user's ratings it can actually see.
+                coverage = float(np.mean(~self.cold[idx]))
+                a = 1 - (1 - a) * coverage
                 pred = a * content + (1 - a) * collab
+                prof = self._profile_affinity(idx, vals)
                 aff = neighbourhood_affinity(self.m["content"], self.m["item_cf"], idx, vals, a)
-                aff = self._calibrated_affinity(aff, self._profile_affinity(idx, vals))
+                aff = self._calibrated_affinity(aff, prof)
+                if coverage < 1:
+                    # Neighbourhoods are sparse around new films, so for users who rate them lean on the
+                    # TF-IDF taste profile, which scores every film on the same scale.
+                    pos = prof[prof > 0]
+                    prof_n = np.clip(prof / (np.quantile(pos, 0.99) if len(pos) else 1), 0, 1)
+                    aff = coverage * aff + (1 - coverage) * prof_n
                 final = pred / 5 + AFFINITY_WEIGHT * aff
             if genres:  # tiny tie-breaker for declared tastes
                 g = set(genres)
@@ -402,7 +440,7 @@ class Engine:
             mask[list(seen)] = False
         mask = self._and(mask, self._genre_mask(genre), self.lang == lang if lang else None,
                          self.is_new if new_only else None)
-        top = self._top(final, n, mask=mask)
+        top = self._diverse(self._top(final, n * 4, mask=mask), n)
 
         liked = idx[vals >= 3.5] if len(idx) else idx
 
@@ -415,18 +453,31 @@ class Engine:
                 e["collab_score"] = round(float(collab[i]), 2)
                 e["reason"] = self._reason(i, liked if len(liked) else idx, lang_bonus[i] > 0)
             elif languages and self.lang[i] in languages:
-                e["reason"] = {"type": "popular", "text": f"Popular in {LANGUAGES[self.lang[i]]}"}
+                e["reason"] = {"type": "popular", "text": f"Popular in {lang_name(self.lang[i])}"}
             else:
                 e["reason"] = {"type": "popular", "text": "Popular with movie lovers"}
             return e
 
         return {
             "mode": mode,
-            "alpha": a,
+            "alpha": a_set,
+            "alpha_effective": round(a, 3),
             "collaborative": self.collab_name,
             "n_ratings": int(len(idx)),
             "items": self._cards(top, extra),
         }
+
+    def _diverse(self, ranked, n: int) -> list[int]:
+        """Keep rank order but allow at most FRANCHISE_CAP films per series (no wall of Toy Story sequels)."""
+        out, per = [], {}
+        for i in ranked:
+            k = self.franchise[i]
+            if per.get(k, 0) < FRANCHISE_CAP:
+                per[k] = per.get(k, 0) + 1
+                out.append(int(i))
+                if len(out) == n:
+                    break
+        return out
 
     def _reason(self, i: int, liked: np.ndarray, lang_match: bool = False) -> dict:
         c = self.m["content"].explain(i, liked)
@@ -439,8 +490,8 @@ class Engine:
             sims = (X[liked] @ X[i].T).toarray().ravel()
             if sims.max() > 0.3:
                 c = (int(liked[int(np.argmax(sims))]), float(sims.max()))
-            elif lang_match:
-                return {"type": "taste", "text": f"Top {LANGUAGES[self.lang[i]]} pick for your taste"}
+            elif lang_match and lang_name(self.lang[i]):
+                return {"type": "taste", "text": f"Top {lang_name(self.lang[i])} pick for your taste"}
         if c:
             return {"type": "content", "text": f"Because you liked {self.titles[c[0]]}",
                     "movieId": int(self.cat.movie_ids[c[0]])}
