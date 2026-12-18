@@ -39,6 +39,7 @@ export type MovieDetail = Movie & {
   reviews: Review[];
   my_rating?: { rating: number; review: string | null } | null;
   in_watchlist?: boolean;
+  in_theatres?: boolean;
 };
 
 export type User = {
@@ -61,6 +62,8 @@ export type Me = {
 export type Recs = {
   mode: string;
   alpha: number;
+  alpha_effective?: number;
+  alpha_tuned?: number;
   collaborative: string;
   n_ratings: number;
   items: Movie[];

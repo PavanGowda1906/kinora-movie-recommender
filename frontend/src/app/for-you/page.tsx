@@ -36,7 +36,8 @@ export default function ForYouPage() {
   const filterQ = filter === "all" ? "" : filter === "new" ? "&new=1" : `&lang=${filter}`;
   const key = `/recommendations?n=30&model=${model}${debounced != null ? `&alpha=${debounced}` : ""}${filterQ}`;
   const { data, isLoading } = useSWR<Recs>(key);
-  const a = alpha ?? data?.alpha ?? 0.4;
+  const a = alpha ?? data?.alpha_effective ?? data?.alpha ?? 0.4;
+  const adapted = alpha == null && data?.alpha_effective != null && Math.abs(data.alpha_effective - data.alpha) > 0.005;
   const cold = data?.mode === "cold_start";
 
   return (
@@ -80,7 +81,10 @@ export default function ForYouPage() {
                     <input type="range" min={0} max={1} step={0.05} value={a} onChange={(e) => setAlpha(parseFloat(e.target.value))} className="alpha mt-3 w-full" aria-label="Hybrid weight alpha" />
                     <p className="mt-3 flex items-start gap-2 text-[11.5px] leading-relaxed text-fog">
                       <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                      score = α × content + (1 − α) × {data?.collaborative?.toUpperCase().replace("_", "-") ?? "SVD"}. α = {data?.alpha ?? "…"} was tuned on held-out ratings.
+                      score = α × content + (1 − α) × {data?.collaborative?.toUpperCase().replace("_", "-") ?? "SVD"}. α = {data?.alpha_tuned ?? data?.alpha ?? "…"} was tuned on held-out ratings
+                      {adapted
+                        ? `; it is ${data!.alpha_effective!.toFixed(2)} for you because many of your ratings are newer films that collaborative filtering has no ratings for.`
+                        : "."}
                     </p>
                   </div>
                 </motion.div>

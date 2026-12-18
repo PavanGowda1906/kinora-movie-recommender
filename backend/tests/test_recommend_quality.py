@@ -35,3 +35,12 @@ def test_franchise_cap(engine):
     items = engine.recommend({m: 5.0 for m in ids}, n=20)["items"]
     keys = [engine.franchise[engine.cat.index[m["id"]]] for m in items]
     assert max(keys.count(k) for k in set(keys)) <= 2, keys
+
+
+def test_explicit_alpha_is_respected(engine):
+    ids = _ids(engine, "kgf chapter 1", "kantara", "rrr")
+    r = {m: 5.0 for m in ids}
+    assert engine.recommend(r, n=5, alpha=0.2)["alpha_effective"] == 0.2
+    a = [m["id"] for m in engine.recommend(r, n=10, alpha=0.0)["items"]]
+    b = [m["id"] for m in engine.recommend(r, n=10, alpha=1.0)["items"]]
+    assert a != b

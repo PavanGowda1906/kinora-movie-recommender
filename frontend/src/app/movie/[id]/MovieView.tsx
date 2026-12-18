@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 import useSWR from "swr";
 import {
+  BookTickets,
   CastRail,
   CrewLine,
   TrailerButton,
@@ -237,6 +238,7 @@ export function MovieView({ id }: { id: number }) {
             <Share2 className="h-5 w-5" />
           </button>
         </motion.div>
+        {m.in_theatres && <BookTickets />}
 
         <div className="mt-8 grid gap-8 md:grid-cols-[1.3fr_1fr] md:gap-12">
           <div>

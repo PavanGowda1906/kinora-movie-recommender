@@ -133,6 +133,7 @@ class Engine:
         self.lists = {k: [self.by_tmdb[t] for t in v if t in self.by_tmdb] for k, v in b.get("lists", {}).items()}
         fresh = load_fresh() or {}
         self.fetched = b.get("fetched") or fresh.get("fetched")
+        self._now_playing = set(self.lists.get("now_playing", []))
         for m in fresh.get("movies", []):   # posters/overviews for TMDB-only films without a network call
             k = str(m["id"])
             if k not in tmdb._cache:
@@ -172,6 +173,12 @@ class Engine:
             d.update(extra)
         return d
 
+    def in_theatres(self, i: int) -> bool:
+        """Showing in Indian cinemas per the latest TMDB 'now playing' list, and released in the last 10 weeks."""
+        if i not in self._now_playing or not self.released[i] or not self.release[i]:
+            return False
+        return self.release[i] >= (date.today() - timedelta(days=70)).isoformat()
+
     def tmdb_id(self, movie_id: int) -> int | None:
         i = self.cat.index.get(movie_id)
         if i is None:
@@ -207,6 +214,7 @@ class Engine:
             "tagline": tm.get("tagline"),
             "imdbId": None if pd.isna(row["imdbId"]) else f"tt{int(row['imdbId']):07d}",
             "tmdbId": None if pd.isna(row["tmdbId"]) else int(row["tmdbId"]),
+            "in_theatres": self.in_theatres(i),
             "distribution": self._distribution(movie_id),
             "similar": self._more_like_this(i, 12),
             "also_liked": [self.card(j, {"match": round(s, 3)})
@@ -416,8 +424,10 @@ class Engine:
                 # Collaborative filtering only knows films with MovieLens ratings. When a user has rated
                 # mostly new / Indian films it has nothing to go on and falls back to old crowd-pleasers,
                 # so its weight shrinks with the share of the user's ratings it can actually see.
+                # An α chosen on the slider is used exactly as given.
                 coverage = float(np.mean(~self.cold[idx]))
-                a = 1 - (1 - a) * coverage
+                if alpha is None:
+                    a = 1 - (1 - a) * coverage
                 pred = a * content + (1 - a) * collab
                 prof = self._profile_affinity(idx, vals)
                 aff = neighbourhood_affinity(self.m["content"], self.m["item_cf"], idx, vals, a)
@@ -462,6 +472,7 @@ class Engine:
             "mode": mode,
             "alpha": a_set,
             "alpha_effective": round(a, 3),
+            "alpha_tuned": self.alpha,
             "collaborative": self.collab_name,
             "n_ratings": int(len(idx)),
             "items": self._cards(top, extra),

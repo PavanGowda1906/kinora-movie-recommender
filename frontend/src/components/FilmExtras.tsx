@@ -1,7 +1,7 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { ExternalLink, Play, X } from "lucide-react";
+import { ExternalLink, Play, Ticket, X } from "lucide-react";
 import Link from "next/link";
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
@@ -307,5 +307,39 @@ function PersonLink({
     <Link href={`/person/${id}`} className="group block outline-none">
       {children}
     </Link>
+  );
+}
+
+// BookMyShow has no public per-film links, so this opens the city's "now showing" page.
+const BMS_CITY = process.env.NEXT_PUBLIC_BMS_CITY ?? "bengaluru";
+const cityName = BMS_CITY.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+
+export function BookTickets() {
+  return (
+    <motion.a
+      href={`https://in.bookmyshow.com/explore/movies-${BMS_CITY}`}
+      target="_blank"
+      rel="noreferrer"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: 0.25 }}
+      whileTap={{ scale: 0.97 }}
+      className="mt-3 flex items-center gap-3 rounded-2xl border border-[#f84464]/40 bg-[#f84464]/10 px-4 py-3 md:max-w-xl"
+    >
+      <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#f84464] text-white">
+        <Ticket className="h-5 w-5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2 text-sm font-bold">
+          <span className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#f84464] opacity-75" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-[#f84464]" />
+          </span>
+          Book on BookMyShow
+        </span>
+        <span className="mt-0.5 block truncate text-xs text-fog">In cinemas now · opens {cityName} showtimes</span>
+      </span>
+      <ExternalLink className="h-4 w-4 shrink-0 text-fog" />
+    </motion.a>
   );
 }

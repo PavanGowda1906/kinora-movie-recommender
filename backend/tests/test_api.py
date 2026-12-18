@@ -187,3 +187,11 @@ def test_hot_reload_and_refresh_schedule(engine, tmp_path, monkeypatch):
     other = object()
     ref.swap(other)
     assert ref.current is other
+
+
+def test_in_theatres_flag(client, engine):
+    assert client.get("/api/movies/1").get_json()["in_theatres"] is False          # Toy Story (1995)
+    showing = [i for i in engine._now_playing if engine.in_theatres(i)]
+    if showing:   # depends on the snapshot date; when present the flag reaches the API
+        mid = int(engine.cat.movie_ids[showing[0]])
+        assert client.get(f"/api/movies/{mid}").get_json()["in_theatres"] is True
