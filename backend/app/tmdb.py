@@ -186,7 +186,6 @@ def extras(tmdb_id) -> dict | None:
     k = _key(tmdb_id)
     if not k:
         return None
-    now = time.time()
     return _cached_fetch(k, f"/movie/{k}", {"append_to_response": "credits,videos,watch/providers",
                                             "include_video_language": "en,hi,kn,te,ta,ml,ja,ko,fr,es,null"},
                          _shape_extras)
