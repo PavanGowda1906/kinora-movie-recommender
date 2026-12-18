@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import pickle
 import re
-import unicodedata
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -23,6 +22,7 @@ from recsys.models import AFFINITY_WEIGHT, neighbourhood_affinity
 from recsys.pipeline import ARTIFACT_DIR
 
 from . import tmdb
+from .search import TitleIndex
 
 MIN_RATINGS_FOR_RECS = 8   # keep obscure, barely-rated MovieLens titles out of top-N lists
 MIN_TMDB_VOTES = 5         # same idea for TMDB-only films
@@ -31,11 +31,6 @@ TMDB_PRIOR, TMDB_MEAN = 25, 3.2
 INDIAN = ("hi", "kn", "te", "ta", "ml")
 LANG_BOOST = 0.3           # ranking bonus for a language the user picked (or mostly rates)
 FRESH_YEARS = 3            # "new" = released in the last three years
-
-
-def _norm(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower()
-    return re.sub(r"[^a-z0-9 ]+", " ", s).strip()
 
 
 _ARTICLES = ("The", "A", "An", "Les", "La", "Le", "Il", "Das", "Die", "Der", "El", "L'")
@@ -50,11 +45,6 @@ def display_title(t: str) -> str:
         if t.endswith(f", {art}"):
             return f"{art} {t[: -len(art) - 2]}"
     return t
-
-
-def _compact(s: str) -> str:
-    """Spelling-tolerant key: no spaces, doubled letters collapsed ("Baahubali" = "Bāhubali", "kgf" = "K.G.F")."""
-    return re.sub(r"(.)\1+", r"\1", s.replace(" ", ""))
 
 
 def _pct(x: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -130,9 +120,9 @@ class Engine:
         self.genres_of = mv["genres"].tolist()
         self.titles = [display_title(t) if not c else t for t, c in zip(mv["clean_title"], self.cold)]
         orig = mv["original_title"] if "original_title" in mv else pd.Series([None] * n)
-        self.search_keys = [_norm(f"{t} {o}" if isinstance(o, str) and o != t else t)
-                            for t, o in zip(mv["clean_title"], orig)]
-        self.compact_keys = [_compact(k) for k in self.search_keys]
+        self.title_index = TitleIndex(
+            [[d, t, o if isinstance(o, str) else None] for d, t, o in zip(self.titles, mv["clean_title"], orig)],
+            self.year, self.pop_rank)
         all_genres = sorted({g for gs in self.genres_of for g in gs})
         self.genre_counts = {g: int(sum(g in gs for gs in self.genres_of)) for g in all_genres}
         present = set(self.lang) - {""}
@@ -287,21 +277,7 @@ class Engine:
         return self._cards(self._top(score, n, offset, mask))
 
     def search(self, q: str, n=24):
-        q = _norm(q)
-        if not q:
-            return []
-        words, compact = q.split(), _compact(q)
-        scores = np.full(self.cat.n_items, -np.inf)
-        for i, key in enumerate(self.search_keys):
-            if q in key:
-                scores[i] = 3 + (key.startswith(q)) + (key == q) * 2
-            elif all(w in key for w in words):
-                scores[i] = 1
-            elif len(compact) >= 3 and compact in self.compact_keys[i]:   # "kgf" finds "K.G.F"
-                scores[i] = 2 + self.compact_keys[i].startswith(compact)
-        scores = scores + np.log1p(self.votes) * 0.2
-        order = np.argsort(-scores)[:n]
-        return self._cards([i for i in order if np.isfinite(scores[i])])
+        return self._cards(self.title_index.search(q, n))
 
     def upcoming(self, n: int = 14) -> list[dict]:
         today = date.today()
