@@ -181,6 +181,10 @@ def test_hot_reload_and_refresh_schedule(engine, tmp_path, monkeypatch):
     assert len(loaded) == 1                              # new bundle on disk → reload
     r.every = 24
     monkeypatch.setattr(engine, "fetched", "2000-01-01")
+    monkeypatch.setattr(R.tmdb, "enabled", lambda: False)
+    r.tick()
+    assert ran == []                                     # no TMDB key → nothing to fetch, skip
+    monkeypatch.setattr(R.tmdb, "enabled", lambda: True)
     r.tick()
     assert ran == [1]                                    # snapshot older than 24 h → refresh
     assert R._age_hours(None) == float("inf") and R._age_hours("2999-01-01") < 0

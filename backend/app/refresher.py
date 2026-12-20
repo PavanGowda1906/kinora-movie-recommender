@@ -9,7 +9,7 @@ Two jobs on one daemon thread:
   older than that, ``scripts.refresh`` runs as a low-priority subprocess:
   fetch trending / new / upcoming / Indian-language films, retrain, write the
   bundle, and the hot reload above picks it up. Failures keep the current
-  models and retry an hour later.
+  models and retry an hour later. Skipped when no TMDB key is set.
 """
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from recsys.pipeline import ARTIFACT_DIR
+
+from . import tmdb
 
 log = logging.getLogger("kinora.refresh")
 BACKEND = Path(__file__).resolve().parent.parent
@@ -98,7 +100,7 @@ class Refresher:
         m = self._stat()
         if m and m != self._mtime:
             self.reload(m)
-        due = self.every > 0 and _age_hours(self.ref.fetched) >= self.every and time.time() >= self._retry_at
+        due = self.every > 0 and tmdb.enabled() and _age_hours(self.ref.fetched) >= self.every and time.time() >= self._retry_at
         if due:
             self.run_refresh()
 

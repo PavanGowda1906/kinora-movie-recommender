@@ -9,7 +9,13 @@ if command -v uv >/dev/null 2>&1; then
   [ -d .venv ] || uv venv -q --python 3.12 .venv
   uv pip install -q --python .venv/bin/python -r requirements.txt
 else
-  [ -d .venv ] || python3 -m venv .venv
+  # Prefer a supported interpreter (3.11–3.12) over whatever python3 happens to be
+  PY=""
+  for c in python3.12 python3.11 python3; do
+    if command -v "$c" >/dev/null 2>&1; then PY="$c"; break; fi
+  done
+  [ -n "$PY" ] || { echo "✗ Python 3.11 or 3.12 not found (or install uv: https://docs.astral.sh/uv/)"; exit 1; }
+  [ -d .venv ] || "$PY" -m venv .venv
   .venv/bin/pip install -q -r requirements.txt
 fi
 [ -f .env ] || cp .env.example .env

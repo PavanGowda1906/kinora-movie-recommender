@@ -13,17 +13,117 @@ Kinora is a hybrid movie recommender with a fast, mobile-first web app, covering
                      Next.js + Tailwind + Framer Motion (mobile-first UI, Firebase Google sign-in)
 ```
 
-## Quick start
+## Getting started
+
+### Prerequisites
+
+| Tool | Version | Notes |
+|---|---|---|
+| git | any | to clone the repo |
+| Python | 3.11 or 3.12 | [`uv`](https://docs.astral.sh/uv/) is recommended: it fetches Python 3.12 by itself |
+| Node.js | 20 or newer | includes `npm` |
+| curl, unzip | any | used by `setup.sh` to download MovieLens |
+| bash | any | macOS and Linux have it. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install) |
+
+The first setup needs an internet connection (Python packages, npm packages and the 1 MB MovieLens dataset). No API keys are needed.
+
+### 1. Clone
 
 ```bash
-./setup.sh        # Python env, MovieLens download, trains + evaluates models (~40s), npm install
-./dev.sh          # API on :5001, web app on http://localhost:3000
+git clone https://github.com/PavanGowda1906/kinora-movie-recommender.git
+cd kinora-movie-recommender
+```
+
+### 2. Set up (one time, a few minutes)
+
+```bash
+./setup.sh
+```
+
+This script:
+1. creates a Python virtual environment in `backend/.venv` and installs `backend/requirements.txt`
+2. copies `backend/.env.example` → `backend/.env` and `frontend/.env.example` → `frontend/.env.local` (an existing file is never overwritten)
+3. downloads [MovieLens latest-small](https://grouplens.org/datasets/movielens/latest/) into `backend/data/ml-latest-small/`
+4. trains and evaluates every model (about 40 s), writing `backend/artifacts/` (models and `metrics.json`)
+5. runs `npm install` in `frontend/`
+
+Everything it creates is git-ignored. Run it again at any time; it skips the steps already done and retrains.
+
+### 3. Run
+
+```bash
+./dev.sh          # development: API on :5001, web app on http://localhost:3000 (hot reload)
 ./dev.sh prod     # optimised build; use this for demos, it is much faster
 ```
 
-To open the app on your phone, connect it to the same Wi-Fi and open `http://<your-laptop-ip>:3000` (find the IP with `ipconfig getifaddr en0`). The macOS firewall is on, so the first run asks whether **node** may accept incoming connections: click **Allow**. Only port 3000 needs to be reachable, because the web app proxies the API.
+Open **http://localhost:3000**. Ctrl+C stops both servers. The SQLite database (`backend/data/app.db`) is created on first request.
 
-Requirements: Python 3.11–3.12 (`uv` recommended) and Node 20+.
+### Opening it on a phone
+
+Connect the phone to the same Wi-Fi and open `http://<your-laptop-ip>:3000`. On macOS, find the IP with `ipconfig getifaddr en0`; on Linux, use `hostname -I`. Only port 3000 needs to be reachable, because the web app proxies the API. If your firewall is on, allow incoming connections for **node** when asked.
+
+### Manual setup (without the scripts)
+
+```bash
+# backend
+cd backend
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+cp .env.example .env
+mkdir -p data && curl -Lo data/ml.zip https://files.grouplens.org/datasets/movielens/ml-latest-small.zip
+(cd data && unzip -o ml.zip && rm ml.zip)
+.venv/bin/python -m scripts.train
+.venv/bin/python wsgi.py                  # API on :5001
+
+# frontend (second terminal)
+cd frontend
+cp .env.example .env.local
+npm install
+npx next dev -p 3000                      # http://localhost:3000
+```
+
+### Environment variables
+
+All are optional; the defaults work locally.
+
+| File | Variable | Purpose |
+|---|---|---|
+| `backend/.env` | `TMDB_API_KEY` or `TMDB_READ_TOKEN` | real posters, backdrops, cast, trailers; enables the auto refresh |
+| `backend/.env` | `FIREBASE_PROJECT_ID` | verifies Google sign-in tokens |
+| `backend/.env` | `AUTO_REFRESH_HOURS` | refresh the TMDB layer when the snapshot is older than this (default 24, `0` = off; skipped without a TMDB key) |
+| `backend/.env` | `WATCH_REGION` | country for "Where to watch" (default `IN`) |
+| `backend/.env` | `CORS_ORIGINS` | origins allowed to call the API directly (default `*`) |
+| `frontend/.env.local` | `BACKEND_URL` | where the Flask API runs (default `http://127.0.0.1:5001`) |
+| `frontend/.env.local` | `NEXT_PUBLIC_FIREBASE_*` | Firebase web-app config for Google sign-in |
+| `frontend/.env.local` | `NEXT_PUBLIC_BMS_CITY` | BookMyShow city for "Book tickets" (default `bengaluru`) |
+
+Never commit `.env` or `.env.local`; both are in `.gitignore`.
+
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `Permission denied: ./setup.sh` | `chmod +x setup.sh dev.sh` |
+| `pip` fails to build pandas or numpy | Python is too new or too old. Install `uv`, or Python 3.12, then delete `backend/.venv` and re-run `./setup.sh` |
+| `Address already in use` on 3000 or 5001 | another copy is running: `lsof -i :3000 -i :5001`, then stop it |
+| Placeholder art instead of real posters | expected without a TMDB key; see below |
+| *Continue with Google* does not work | add the Firebase config (below); when opening on another device, add its host to Firebase's authorized domains |
+| Changes to `backend/recsys/` have no effect | retrain: `cd backend && .venv/bin/python -m scripts.train` |
+
+### Project layout
+
+```
+backend/
+  app/         Flask API: routes, serving engine, search, TMDB client, auth, auto refresh
+  recsys/      data loading, the five models + hybrid, evaluation metrics, training pipeline
+  scripts/     train, refresh, fetch_tmdb, fetch_fresh, fetch_languages
+  catalog/     committed TMDB snapshot (fresh.json) and MovieLens languages
+  notebooks/   analysis.ipynb: EDA, metrics tables, charts
+  tests/       pytest suite
+frontend/
+  src/app/     Next.js pages (Explore, For You, Search, Browse, Movie, Person, Lab, ...)
+  src/components/, src/lib/   UI components, API client, auth, hooks
+setup.sh, dev.sh             one-time setup and run scripts
+```
 
 ## Adding API keys
 
@@ -150,7 +250,7 @@ Authenticated with `Authorization: Bearer <Firebase ID token>` or `X-Guest-Id: <
 
 ```bash
 cd backend && .venv/bin/python -m pytest -q      # models, metrics maths, every endpoint as fresh guests
-cd frontend && npx tsc --noEmit && npx eslint src && npx next build
+cd frontend && npx next typegen && npx tsc --noEmit && npx eslint src && npx next build
 ```
 
 ## Prior work and open-source references
