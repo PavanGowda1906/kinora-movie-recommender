@@ -20,7 +20,7 @@ Kinora is a hybrid movie recommender with a fast, mobile-first web app, covering
 | Tool | Version | Notes |
 |---|---|---|
 | git | any | to clone the repo |
-| Python | 3.11 or 3.12 | [`uv`](https://docs.astral.sh/uv/) is recommended: it fetches Python 3.12 by itself |
+| Python | 3.11 or newer | tested on 3.12 and 3.15. [`uv`](https://docs.astral.sh/uv/) is recommended: it fetches Python 3.12 by itself |
 | Node.js | 20 or newer | includes `npm` |
 | curl, unzip | any | used by `setup.sh` to download MovieLens |
 | bash | any | macOS and Linux have it. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install) |
@@ -56,7 +56,7 @@ Everything it creates is git-ignored. Run it again at any time; it skips the ste
 ./dev.sh prod     # optimised build; use this for demos, it is much faster
 ```
 
-Open **http://localhost:3000**. Ctrl+C stops both servers. The SQLite database (`backend/data/app.db`) is created on first request.
+Open **http://localhost:3000**. Ctrl+C stops both servers. The SQLite database (`backend/data/app.db`) is created when the API starts.
 
 ### Opening it on a phone
 
@@ -103,7 +103,7 @@ Never commit `.env` or `.env.local`; both are in `.gitignore`.
 | Problem | Fix |
 |---|---|
 | `Permission denied: ./setup.sh` | `chmod +x setup.sh dev.sh` |
-| `pip` fails to build pandas or numpy | Python is too new or too old. Install `uv`, or Python 3.12, then delete `backend/.venv` and re-run `./setup.sh` |
+| `pip` fails to build pandas or numpy | Install `uv`, or Python 3.12, then delete `backend/.venv` and re-run `./setup.sh` |
 | `Address already in use` on 3000 or 5001 | another copy is running: `lsof -i :3000 -i :5001`, then stop it |
 | Placeholder art instead of real posters | expected without a TMDB key; see below |
 | *Continue with Google* does not work | add the Firebase config (below); when opening on another device, add its host to Firebase's authorized domains |
